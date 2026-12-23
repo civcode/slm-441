@@ -80,7 +80,7 @@ Turn off "auto off" in the menu of the meter. Otherwise it switches itself off, 
 
 ### AI agents
 
-`slm mcp` lets an AI agent use the meter through the [Model Context Protocol](https://modelcontextprotocol.io). Add it to the configuration of the agent:
+`slm mcp` lets an AI agent use the meter through the [Model Context Protocol](https://modelcontextprotocol.io). Add it to the configuration of the agent, for example `~/.pi/agent/mcp.json` for [pi](https://pi.dev):
 
 ```json
 {
@@ -97,17 +97,26 @@ Turn off "auto off" in the menu of the meter. Otherwise it switches itself off, 
 |---|---|
 | `get_level` | Reads the current level |
 | `measure` | Measures for 1 to 300 seconds: average (Leq), minimum, maximum, percentiles, time above a level |
+| `start_measurement` | Starts measuring in the background, for example while a program runs |
+| `stop_measurement` | Stops it and returns the same statistics as `measure` |
 | `get_settings` | Shows weighting, response, range, MAX hold and battery |
 | `set_settings` | Changes weighting and response. Only with `--allow-control` |
-| `download_recordings` | Saves each recording of the meter as a CSV file in the folder `--recordings` |
-| `analyze_levels` | The statistics of `measure` for a downloaded recording or a list of levels |
+| `download_recordings` | Saves each recording of the meter as a CSV file |
+| `analyze_levels` | Statistics of a measurement, a downloaded recording or a list of levels |
 | `combine_levels` | Adds sources, subtracts background noise, converts to pascals |
 
-- The meter can be on another computer: use `"command": "ssh"` and `"args": ["USER@COMPUTER", "slm", "mcp", "--allow-control"]`. Recordings are then saved on that computer. SSH must work without asking for a password, and `slm` may need its full path, such as `.cargo/bin/slm`.
-- It works with and without `slm serve`. Without it, the meter is only in use during a request.
-- Many agents stop waiting after about 60 seconds, so longer measurements may need a setting in the agent.
-- The agent cannot delete recordings, overwrite files or read files outside the folder.
-- To try it without a meter, add `"--sim"` to `args`.
+**Files.** Measurements and recordings are CSV files in the folder `--recordings`. Each has a link such as `slm://recordings/measurement-2026-12-23T19-40-00`, which the agent can open as an MCP resource. The description of the resource is the path of the file, so you can ask the agent which file is behind a link. Existing files are never changed, and files outside the folder cannot be read.
+
+**Measurements in the background**
+
+- Up to 10 can overlap, such as one for a whole benchmark and one for each phase.
+- They end after 24 hours at the latest, or when the session of the agent ends. The readings until then are kept, and `stop_measurement` still returns the statistics.
+- If the meter is disconnected for a while, the measurement continues afterwards and the result shows the missing time.
+- Without `slm serve`, a measurement keeps the meter busy for all other programs, also for a second session of the agent. With the service, everything works at the same time.
+
+**Times.** Measurements use the clock of the computer, with the offset from UTC. Recordings made on the meter use the clock of the meter, which cannot be read over USB and may be wrong. To compare the clocks of two computers, use the time in the answer of `get_level`.
+
+To try it without a meter, add `"--sim"` to `args`.
 
 ### Readings as JSON
 

@@ -18,6 +18,12 @@ struct Agent {
 impl Agent {
     fn start(name: &str, args: &[&str]) -> Self {
         let folder = std::env::temp_dir().join(format!("slm-mcp-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        Self::again(folder, args)
+    }
+
+    /// A session with files from an earlier one.
+    fn again(folder: PathBuf, args: &[&str]) -> Self {
         let mut process = Command::new(env!("CARGO_BIN_EXE_slm"))
             .args(["mcp", "--sim", "--recordings"])
             .arg(&folder)
@@ -68,6 +74,11 @@ impl Agent {
         Ok(result["structuredContent"].clone())
     }
 
+    fn resources(&mut self) -> Vec<Value> {
+        let answer = self.request("resources/list", json!({}));
+        answer["result"]["resources"].as_array().unwrap().clone()
+    }
+
     fn tools(&mut self) -> Vec<String> {
         let answer = self.request("tools/list", json!({}));
         let tools = answer["result"]["tools"].as_array().unwrap();
@@ -95,13 +106,15 @@ fn settings_can_only_be_changed_when_allowed() {
         "get_level",
         "get_settings",
         "measure",
+        "start_measurement",
+        "stop_measurement",
     ];
     assert_eq!(tools, expected);
     assert!(agent.call("set_settings", json!({"weighting": "C"})).is_err());
     assert_eq!(agent.call("get_settings", json!({})).unwrap()["can_be_changed"], false);
 
     let mut agent = Agent::start("control", &["--allow-control"]);
-    assert_eq!(agent.tools().len(), 7);
+    assert_eq!(agent.tools().len(), 9);
     let s = agent.call("set_settings", json!({"weighting": "C", "response": "slow"})).unwrap();
     assert_eq!((&s["weighting"], &s["response"]), (&json!("C"), &json!("slow")));
     let level = agent.call("get_level", json!({})).unwrap();
@@ -146,21 +159,138 @@ fn recordings_become_files_that_can_be_analyzed() {
     let list = first["recordings"].as_array().unwrap();
     assert!(!list.is_empty());
     for r in list {
-        assert_eq!(r["new"], true);
+        assert_eq!((&r["new"], &r["clock"]), (&json!(true), &json!("meter")));
         let text = std::fs::read_to_string(Path::new(r["path"].as_str().unwrap())).unwrap();
         assert_eq!(text.lines().count() as u64, r["readings"].as_u64().unwrap() + 1);
-        let a = agent.call("analyze_levels", json!({"recording": r["recording"]})).unwrap();
+        let a = agent.call("analyze_levels", json!({"link": r["link"]})).unwrap();
         for field in ["leq_db", "min_db", "max_db", "readings", "weighting"] {
             assert_eq!(a[field], r[field], "{field}");
         }
+        let answer = agent.request("resources/read", json!({"uri": r["link"]}));
+        assert_eq!(answer["result"]["contents"][0]["text"], text);
+        assert!(agent.call("stop_measurement", json!({"link": r["link"]})).is_err());
     }
     let again = agent.call("download_recordings", json!({})).unwrap();
     assert!(again["recordings"].as_array().unwrap().iter().all(|r| r["new"] == false));
-    assert_eq!(std::fs::read_dir(&agent.folder).unwrap().count(), list.len());
+    assert_eq!(agent.resources().len(), list.len());
 
-    for name in ["/etc/passwd", "../../etc/passwd", "missing.csv", ""] {
-        assert!(agent.call("analyze_levels", json!({"recording": name})).is_err(), "{name}");
+    for link in ["/etc/passwd", "slm://recordings/../../etc/passwd", "missing", ""] {
+        assert!(agent.call("analyze_levels", json!({"link": link})).is_err(), "{link}");
+        let answer = agent.request("resources/read", json!({"uri": link}));
+        assert!(answer["error"].is_object(), "{link}");
     }
+}
+
+#[test]
+fn measurements_overlap_and_do_not_block_other_requests() {
+    let mut agent = Agent::start("overlap", &["--allow-control"]);
+    let whole = agent.call("start_measurement", json!({})).unwrap();
+    let limit = |v: &Value| v["ends_at_latest"].as_str().unwrap()[11..23].to_owned();
+    // 24 hours later at the same time, except when the clocks change
+    assert_eq!(limit(&whole)[3..], whole["started"].as_str().unwrap()[14..23]);
+    std::thread::sleep(Duration::from_millis(1100));
+    let part = agent.call("start_measurement", json!({"max_minutes": 5})).unwrap();
+    assert_ne!(whole["link"], part["link"]);
+
+    let resources = agent.resources();
+    let descriptions: Vec<_> =
+        resources.iter().map(|r| r["description"].as_str().unwrap()).collect();
+    assert_eq!(resources.len(), 2);
+    assert!(descriptions.iter().all(|d| d.ends_with(".csv (still running)")), "{descriptions:?}");
+
+    assert!(agent.call("get_level", json!({})).is_ok());
+    assert_eq!(agent.call("measure", json!({"seconds": 1})).unwrap()["readings"], 2);
+    let e = agent.call("set_settings", json!({"weighting": "C"})).unwrap_err();
+    assert!(e.contains(whole["link"].as_str().unwrap()), "{e}");
+
+    let stop = |agent: &mut Agent, started: &Value| {
+        agent.call("stop_measurement", json!({"link": started["link"], "above_db": 0})).unwrap()
+    };
+    let part = stop(&mut agent, &part);
+    let whole = stop(&mut agent, &whole);
+    let readings = |v: &Value| v["statistics"]["readings"].as_u64().unwrap();
+    assert!((2..=4).contains(&readings(&part)), "{part}");
+    assert!((4..=7).contains(&readings(&whole)) && readings(&whole) > readings(&part), "{whole}");
+    for m in [&part, &whole] {
+        assert_eq!(m["ended_by"], "request");
+        assert!(m["statistics"]["missing_seconds"].is_null(), "{m}");
+        let text = std::fs::read_to_string(m["path"].as_str().unwrap()).unwrap();
+        assert_eq!(text.lines().count() as u64, readings(m) + 1);
+    }
+    assert_eq!(stop(&mut agent, &whole), whole); // a second time
+    assert!(agent.call("set_settings", json!({"weighting": "C"})).is_ok());
+    assert!(!agent.resources()[0]["description"].as_str().unwrap().contains("running"));
+}
+
+#[test]
+fn start_and_stop_return_links() {
+    let mut agent = Agent::start("links", &[]);
+    let params = json!({"name": "start_measurement", "arguments": {}});
+    let answer = agent.request("tools/call", params);
+    let result = &answer["result"];
+    let content = result["content"].as_array().unwrap();
+    assert_eq!(
+        (&content[0]["type"], &content[1]["type"]),
+        (&json!("text"), &json!("resource_link"))
+    );
+    assert_eq!(content[1]["uri"], result["structuredContent"]["link"]);
+    assert_eq!(
+        serde_json::from_str::<Value>(content[0]["text"].as_str().unwrap()).unwrap(),
+        result["structuredContent"]
+    );
+    for minutes in [0, 1441] {
+        assert!(agent.call("start_measurement", json!({"max_minutes": minutes})).is_err());
+    }
+    for _ in 1..10 {
+        agent.call("start_measurement", json!({})).unwrap();
+    }
+    assert!(agent.call("start_measurement", json!({})).unwrap_err().contains("10 measurements"));
+}
+
+#[test]
+fn a_measurement_from_an_earlier_session_can_still_be_read() {
+    let mut agent = Agent::start("earlier", &[]);
+    let link = agent.call("start_measurement", json!({})).unwrap()["link"].clone();
+    std::thread::sleep(Duration::from_millis(700));
+    let folder = agent.folder.clone();
+    let _ = agent.process.kill(); // a crash
+    let _ = agent.process.wait();
+
+    let mut agent = Agent::again(folder.clone(), &[]);
+    // could still be running in another session
+    let e = agent.call("stop_measurement", json!({"link": link})).unwrap_err();
+    assert!(e.contains("another session"), "{e}");
+    assert!(
+        agent.call("analyze_levels", json!({"link": link})).unwrap()["readings"].as_u64()
+            >= Some(2)
+    );
+
+    let old = "time,level_db,weighting,response,max_hold\n\
+               2026-01-01T10:00:00.000+01:00,50.0,A,slow,false\n\
+               2026-01-01T10:00:01.000+01:00,60.0,A,slow,false\n\
+               2026-01-01T10:00:09.000+01:00,60.0,C,slow,false\n";
+    std::fs::write(folder.join("measurement-old.csv"), old).unwrap();
+    let link = "slm://recordings/measurement-old";
+    let r = agent.call("stop_measurement", json!({"link": link})).unwrap();
+    assert_eq!((&r["ended_by"], &r["seconds"]), (&json!("earlier"), &json!(9.0)));
+    assert!(r["statistics"].is_null() && r["problem"].as_str().unwrap().contains("weighting"));
+    let r = agent.call("analyze_levels", json!({"link": link, "weighting": "A"})).unwrap();
+    assert_eq!((&r["leq_db"], &r["readings"]), (&json!(57.4), &json!(2)));
+}
+
+#[test]
+fn long_calls_report_progress() {
+    let mut agent = Agent::start("progress", &[]);
+    agent.send(&json!({"jsonrpc": "2.0", "id": 50, "method": "tools/call", "params": {
+        "name": "measure", "arguments": {"seconds": 6}, "_meta": {"progressToken": "p"},
+    }}));
+    let message = agent.receive();
+    assert_eq!(message["method"], "notifications/progress");
+    assert_eq!(
+        (&message["params"]["progressToken"], &message["params"]["progress"]),
+        (&json!("p"), &json!(5.0))
+    );
+    assert_eq!(agent.receive()["id"], 50);
 }
 
 #[test]

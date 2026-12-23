@@ -54,10 +54,15 @@ The tables are described in `slm-core/src/store.rs`.
 
 The tools are listed in the [README](../README.md#ai-agents), the code is in `slm/src/mcp.rs`.
 
-- **It stores nothing** except the recordings that an agent downloads. For each request, it uses the running service, or opens the meter and releases it afterwards. So an idle agent never blocks other programs.
-- **An error is better than a wrong value.** No meter, missing readings, MAX hold or a change of the weighting during a measurement are errors.
+- **It keeps no history.** It only writes the files that an agent asks for: measurements and downloaded recordings.
+- **It does not block the meter while idle.** For each request, it uses the running service, or opens the meter and releases it afterwards. Only a measurement keeps it open.
+- **One stream, many measurements.** A single thread (`slm/src/mcp/worker.rs`) reads the meter. A measurement is a part of this stream with its own file, so up to 10 can overlap.
+- **Files are named by links,** `slm://recordings/NAME`. The link is the handle for all tools, an MCP resource, and the name of the file. So it stays valid in later sessions. The answers also contain the path.
+- **Nothing is lost.** Readings are written at once. A measurement ends by itself after a limit, and can be analyzed however it ended.
+- **An error is better than a wrong value.** No meter, MAX hold and a mix of weightings are errors. Time without readings makes `measure` fail, and is reported by `stop_measurement`, because a long measurement is too valuable to be thrown away.
 - **Two kinds of mathematics** are kept apart: one sound over time (`analyze_levels`) and several sounds at the same moment (`combine_levels`).
-- **Limited access.** Changing settings needs `--allow-control`. Files are only read from the folder for recordings, by name, and never overwritten.
+- **Two clocks** are kept apart: times of measurements come from the computer, times of recordings from the meter. The protocol cannot read the clock of the meter, so there is no correction. Limits use a clock that cannot be changed.
+- **Limited access.** Changing settings needs `--allow-control`. Files are only read from the folder for recordings, by link, and never overwritten.
 - **Left out on purpose:** MAX hold and range (easily misunderstood), conversion between dB(A) and dB(C) (impossible without the spectrum), noise dose, notes and history.
 
 ## Plan
@@ -69,5 +74,10 @@ The tools are listed in the [README](../README.md#ai-agents), the code is in `sl
 | 3 | Desktop and web GUI | Same screen in both |
 | 4 | MCP server | An agent can answer "how loud is it?" and file the recordings of the meter |
 | 5 | Packages, background start | A non-technical user can install it |
+
+Later, if needed:
+
+- **Calibrate the latency** between a sound and the time of its reading, to line up measurements with other events more exactly than about one second. The meter has a new value every 0.5 s in `fast` and every second in `slow`, and answers after about 16 ms. A test could play a sound at a known time and look for the first reading that shows it.
+- **MCP over HTTP** in `slm serve`, for agents on other computers.
 
 Not planned for now: MQTT, plugins, cloud services.
