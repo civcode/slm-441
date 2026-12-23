@@ -1,7 +1,7 @@
 //! Text and JSON for people and other programs. Documented in `docs/API.md`.
 
 use serde::{Deserialize, Serialize};
-use slm_api::protocol::Session;
+use slm_api::protocol::{DateTime, Flags, Range, Response, Sample, Session, Weighting};
 use slm_api::{Level, Stats, csv, range_text};
 use slm_core::Bucket;
 
@@ -100,12 +100,12 @@ impl From<&Bucket> for StatsJson {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct SessionJson {
     start: Option<String>,
     interval_s: u8,
-    weighting: &'static str,
-    response: &'static str,
+    weighting: String,
+    response: String,
     levels_db: Vec<f64>,
 }
 
@@ -116,10 +116,40 @@ pub fn sessions_json(sessions: &[Session]) -> String {
         .map(|s| SessionJson {
             start: s.start.map(|t| t.to_string()),
             interval_s: s.interval_s,
-            weighting: s.flags.weighting.as_str(),
-            response: s.flags.response.as_str(),
+            weighting: s.flags.weighting.as_str().into(),
+            response: s.flags.response.as_str().into(),
             levels_db: s.samples.iter().map(|x| x.db()).collect(),
         })
         .collect();
     serde_json::to_string(&json).expect("plain data") + "\n"
+}
+
+/// The reverse of [`sessions_json`].
+pub fn parse_sessions(json: &str) -> Result<Vec<Session>, String> {
+    let list: Vec<SessionJson> = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    Ok(list
+        .into_iter()
+        .map(|s| Session {
+            flags: Flags {
+                low_battery: false,
+                response: if s.response == "slow" { Response::Slow } else { Response::Fast },
+                max_hold: false,
+                weighting: if s.weighting == "C" { Weighting::C } else { Weighting::A },
+                range: Range::FULL,
+            },
+            start: s.start.as_deref().and_then(parse_time),
+            interval_s: s.interval_s,
+            samples: s.levels_db.iter().map(|l| Sample((l * 20.0).round() as u16)).collect(),
+        })
+        .collect())
+}
+
+/// Reads a time such as `2023-05-19T22:35:41`.
+pub fn parse_time(text: &str) -> Option<DateTime> {
+    let parts: Vec<i32> =
+        text.split(['-', 'T', ':']).map(str::parse).collect::<Result<_, _>>().ok()?;
+    let [year, rest @ ..] = &parts[..] else { return None };
+    let rest: Vec<u8> = rest.iter().map(|v| u8::try_from(*v)).collect::<Result<_, _>>().ok()?;
+    let &[month, day, hour, minute, second] = &rest[..] else { return None };
+    DateTime::new(*year, month, day, hour, minute, second)
 }

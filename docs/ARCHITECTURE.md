@@ -1,6 +1,6 @@
 # Architecture
 
-`slm` turns the SLM-441 into a sensor that people, loggers and AI agents can use at the same time. Steps 1 to 3 of the [plan](#plan) exist. Step 1 works on a real meter, steps 2 and 3 were tested with the simulated meter.
+`slm` turns the SLM-441 into a sensor that people, loggers and AI agents can use at the same time. Steps 1 to 4 of the [plan](#plan) exist. The commands, the service and the web interface work on a real meter. The window and the MCP server were only tested with the simulated one.
 
 ## Core rules
 
@@ -14,10 +14,10 @@
 |---|---|---|---|
 | `slm-protocol` | Encode, decode, parse recordings | USB, threads, clocks | done |
 | `slm-device` | USB access, retries, simulated meter | Storage, network | done |
-| `slm-api` | Messages between service and interface, averages | Anything that cannot run in a browser | done |
+| `slm-api` | Messages between service and interface, mathematics with decibels | Anything that cannot run in a browser | done |
 | `slm-core` | Continuous measurement, storage, events | HTTP, GUI | done |
 | `slm-ui` | `egui` interface for desktop and browser | USB or database access | done |
-| `slm` | The program: commands, HTTP service, window, later MCP | Measuring or storing by itself | MCP planned |
+| `slm` | The program: commands, HTTP service, window, MCP server | Continuous measurement, storage | done |
 
 On Windows there will be two programs, `slm.exe` and `slm-gui.exe`, because a program is either a console or a windowed application there.
 
@@ -45,8 +45,20 @@ The tables are described in `slm-core/src/store.rs`.
 ## Interfaces
 
 - **HTTP:** see [API.md](API.md)
-- **MCP:** `get_level`, `get_statistics`, `get_history`, `list_events`. Answers include unit, weighting and age. Changing settings needs `--allow-control`.
+- **MCP:** see [below](#mcp-server)
 - **Security:** local access only by default, a token for access from other computers, and checks of the `Host` and `Origin` headers against requests from websites.
+
+## MCP server
+
+**Scope: the functions of the sound level meter, and nothing else.** It is an instrument, not a sound database. It does not know what is being measured or why, and past values belong to the logging system of the user.
+
+The tools are listed in the [README](../README.md#ai-agents), the code is in `slm/src/mcp.rs`.
+
+- **It stores nothing** except the recordings that an agent downloads. For each request, it uses the running service, or opens the meter and releases it afterwards. So an idle agent never blocks other programs.
+- **An error is better than a wrong value.** No meter, missing readings, MAX hold or a change of the weighting during a measurement are errors.
+- **Two kinds of mathematics** are kept apart: one sound over time (`analyze_levels`) and several sounds at the same moment (`combine_levels`).
+- **Limited access.** Changing settings needs `--allow-control`. Files are only read from the folder for recordings, by name, and never overwritten.
+- **Left out on purpose:** MAX hold and range (easily misunderstood), conversion between dB(A) and dB(C) (impossible without the spectrum), noise dose, notes and history.
 
 ## Plan
 
@@ -55,7 +67,7 @@ The tables are described in `slm-core/src/store.rs`.
 | 1 | Protocol, device layer, CLI | The checks in the README pass on a real meter |
 | 2 | Service, storage, `/metrics` | A logger records for 24 hours, including an unplug |
 | 3 | Desktop and web GUI | Same screen in both |
-| 4 | MCP server | An agent can answer "how loud was it last night?" |
+| 4 | MCP server | An agent can answer "how loud is it?" and file the recordings of the meter |
 | 5 | Packages, background start | A non-technical user can install it |
 
 Not planned for now: MQTT, plugins, cloud services.

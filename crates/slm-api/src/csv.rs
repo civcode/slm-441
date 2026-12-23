@@ -22,6 +22,17 @@ pub fn levels<'a>(levels: impl IntoIterator<Item = &'a Level>) -> String {
     out
 }
 
+/// One recording, with times from the clock of the meter and without a time zone.
+pub fn session(s: &Session) -> String {
+    let mut out = String::from("time,level_db,weighting,response\n");
+    let (w, r) = (s.flags.weighting.as_str(), s.flags.response.as_str());
+    for (i, sample) in s.samples.iter().enumerate() {
+        let time = s.time_of(i).map(|t| t.to_string()).unwrap_or_default();
+        let _ = writeln!(out, "{time},{:.2},{w},{r}", sample.db());
+    }
+    out
+}
+
 /// Recordings, with times from the clock of the meter and without a time zone.
 pub fn sessions(sessions: &[Session]) -> String {
     let mut out = String::from("recording,time,level_db,weighting,response\n");

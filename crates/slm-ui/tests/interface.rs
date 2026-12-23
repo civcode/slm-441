@@ -103,7 +103,7 @@ fn loads_and_saves_recordings() {
     let script = Script::default();
     script.connect();
     let mut h = harness(&script);
-    h.get_by_label("Recordings").click();
+    h.get_by_label("Recordings on the meter").click();
     h.step();
     h.get_by_label("Load from meter").click();
     h.step();
@@ -137,7 +137,7 @@ fn an_empty_memory_is_explained() {
     let script = Script::default();
     script.connect();
     let mut h = harness(&script);
-    h.get_by_label("Recordings").click();
+    h.get_by_label("Recordings on the meter").click();
     script.send(Event::Imported(Vec::new()));
     h.run_steps(2);
     h.get_by_label("No recordings on the meter");

@@ -4,6 +4,7 @@
 //! They belong to this project and can change with every version. Other
 //! programs should use the documented HTTP interface, see `docs/API.md`.
 
+pub mod analysis;
 pub mod csv;
 mod wire;
 

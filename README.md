@@ -1,8 +1,8 @@
 # slm-441
 
-`slm` reads, logs and configures the **SLM-441** USB sound level meter on Linux, Windows and macOS, without the vendor's Windows software.
+`slm` reads, logs and configures the **SLM-441** USB sound level meter on Linux, Windows and macOS, without the vendor's Windows software. It has a window, a web interface, commands for scripts and loggers, and an [MCP server for AI agents](#ai-agents).
 
-> **Status: early.** All commands, including `slm serve` with its web interface but not the window, were tested with a real SLM-441 on Linux. Windows and macOS have only been tested with a simulated meter, see [Checks with a real meter](#checks-with-a-real-meter).
+> **Status: early.** The commands and `slm serve` with its web interface were tested with a real SLM-441 on Linux, the window and `slm mcp` only with a simulated one. Windows and macOS have only been tested with a simulated meter, see [Checks with a real meter](#checks-with-a-real-meter).
 
 ## Supported meters
 
@@ -64,18 +64,50 @@ slm watch --json                           # one JSON object per line, for logge
 slm config                                 # show the settings
 slm config --weighting A --response slow   # change them
 slm dump -o recordings.csv                 # download recordings from the meter
+slm mcp                                    # for AI agents, started by the agent
 ```
 
 ### Permanent measurement
 
 `slm serve` measures all the time, stores every reading and shows it at <http://localhost:5000>. All other commands and the window then use this service, so they work at the same time. It keeps the settings of the meter, which the meter itself forgets when it is switched off.
 
-- **From another computer:** `ssh -L 5000:localhost:5000 USER@COMPUTER`, then open <http://localhost:5000>
+- **From another computer:** `ssh -L 5000:localhost:5000 USER@COMPUTER`, then open <http://localhost:5000>. If port 5000 is in use on your own computer, as often on macOS, take another one: `ssh -L 5001:localhost:5000 USER@COMPUTER`
 - **For loggers:** `GET /v1/level` or `/metrics` for Prometheus, see [HTTP interface](docs/API.md)
 - **In the background on Linux:** see `packaging/linux/slm.service`
 - **Data:** in `slm.db` (SQLite) in the data folder of the user, on Linux `~/.local/share/slm`. Expect 1 to 3 MB per day.
 
 Turn off "auto off" in the menu of the meter. Otherwise it switches itself off, even while connected.
+
+### AI agents
+
+`slm mcp` lets an AI agent use the meter through the [Model Context Protocol](https://modelcontextprotocol.io). Add it to the configuration of the agent:
+
+```json
+{
+  "mcpServers": {
+    "slm": {
+      "command": "slm",
+      "args": ["mcp", "--allow-control", "--recordings", "/path/to/recordings"]
+    }
+  }
+}
+```
+
+| Tool | What it does |
+|---|---|
+| `get_level` | Reads the current level |
+| `measure` | Measures for 1 to 300 seconds: average (Leq), minimum, maximum, percentiles, time above a level |
+| `get_settings` | Shows weighting, response, range, MAX hold and battery |
+| `set_settings` | Changes weighting and response. Only with `--allow-control` |
+| `download_recordings` | Saves each recording of the meter as a CSV file in the folder `--recordings` |
+| `analyze_levels` | The statistics of `measure` for a downloaded recording or a list of levels |
+| `combine_levels` | Adds sources, subtracts background noise, converts to pascals |
+
+- The meter can be on another computer: use `"command": "ssh"` and `"args": ["USER@COMPUTER", "slm", "mcp", "--allow-control"]`. Recordings are then saved on that computer. SSH must work without asking for a password, and `slm` may need its full path, such as `.cargo/bin/slm`.
+- It works with and without `slm serve`. Without it, the meter is only in use during a request.
+- Many agents stop waiting after about 60 seconds, so longer measurements may need a setting in the agent.
+- The agent cannot delete recordings, overwrite files or read files outside the folder.
+- To try it without a meter, add `"--sim"` to `args`.
 
 ### Readings as JSON
 

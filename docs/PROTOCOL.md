@@ -4,7 +4,7 @@
 |---|---|
 | Device | SLM-441 handheld digital sound level meter, probably a rebranded Benetech GT1355A. Enumerates as `64bd:74e3 NATIONS N32g45xCustm HID` |
 | Vendor software | SoundLab 2.0, installer `SoundLabSetup20250402_03.exe` |
-| Document version | 1.4, 2026-12-23 ([changes](#appendix-d-changes)) |
+| Document version | 1.5, 2026-12-23 ([changes](#appendix-d-changes)) |
 | Basis | Decompiled vendor software, test runs of its protocol library, the user manual, and public notes on the older GM1356 meter, which has the same VID:PID. The decompiled protocol library was recompiled to a bit-identical file, so its logic is known exactly. **All four commands were confirmed on a real SLM-441 under Linux on 2026-12-23.** |
 
 ## Contents
@@ -153,9 +153,10 @@ Switch the meter on, then plug it in **[M]**. The meter shows `USB` on its displ
 Measured on a real SLM-441:
 
 - **Switched off means disconnected.** A meter that is switched off disappears from USB, even if it is still plugged in. Its auto off function does the same during a measurement and can only be disabled on the meter.
-- **The first request can be lost.** After the meter connects, the first request may get no reply, and further writes on the same handle then time out after about 5 s. Closing and opening the device again solves this. So reopen the device after the first request without a reply.
+- **The first request can be lost.** After the meter connects, the first request may get no reply, and further writes on the same handle then time out after about 5 s. Closing and opening the device again solves this. So reopen the device after the first request without a reply. This gives the first level about 0.5 s after connecting, instead of about 6 s.
 - **Settings are lost.** After switching off and on, `slow` was back to `fast`. Set the wanted settings again after every connection.
- The app should handle removal at any time: treat a read or write error as a disconnect, close the handle, and look for the VID:PID again.
+
+The app should handle removal at any time: treat a read or write error as a disconnect, close the handle, and look for the VID:PID again.
 
 ## 4. Message rules
 
@@ -217,7 +218,7 @@ The same layout is used in live readings, the settings command and recording hea
 
 Notes on this model:
 
-- A real SLM-441 accepts all five range codes and reports them back, although its manual lists only 30–130 dB(A) and 35–130 dB(C). Whether the range changes the measurement was not checked.
+- A real SLM-441 accepts all five range codes and reports them back, although its manual lists only 30–130 dB(A) and 35–130 dB(C). The display of the meter does not change with the range. Whether the measurement does was not checked, so keep 30–130 dB.
 - Sources disagree on code 1: the vendor code and one GM1356 project say 30–80 dB, another GM1356 document says 30–60 dB, and one GM1356 manual lists 40–90 dB instead **[P]**. It may depend on the model.
 - MAX hold works on a real SLM-441, although its checkbox is hidden in the vendor app. After switching it on, the level fell once within 0.5 s and only rose afterwards. While it is on, the reply contains the held maximum and not the current level, so do not use it for averages.
 - After changing either one, read the flags back and show what the meter reports.
@@ -468,7 +469,7 @@ The low and high alarm values in SoundLab are used only by the PC application an
 
 | # | Question | How to check |
 |---|---|---|
-| 1 | Whether range codes 1–4 change the measurement or only the display | Compare levels near the limits of a range |
+| 1 | Whether range codes 1–4 change the measurement. The display stays the same | Compare levels near the limits of a range |
 | 2 | Filling of an odd-numbered last sample. All recordings seen so far had an even count | Record an odd number of samples and look at the last 3-byte record |
 | 3 | Bytes 1–7 of the `C4` and `EF` acknowledgements, for example `C4 F6 40 FF FF FF FF FF` and `EF 7E 40 00 00 00 00 00`. They look like leftovers | Compare many of them |
 
@@ -785,6 +786,8 @@ From the user manual, useful for validation and user interface limits.
 | [classilla GM1356 gist](https://gist.github.com/classilla/4b8780e853e4d93eba8fa5ef789d9c47) | Cross-check: 8-byte transfers, big-endian 0.1 dB, endpoints, macOS remark (GM1356) |
 
 ## Appendix D: changes
+
+**1.5** The range does not change the display. Time to the first reading after connecting.
 
 **1.4** Measurements from a real SLM-441: reply time, update rate, ranges, MAX hold, behaviour after switching on and off, readings during a recording, report descriptor. Corrected the update rate, which the manual gives too high.
 

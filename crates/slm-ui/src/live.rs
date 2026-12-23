@@ -131,22 +131,13 @@ fn side(ui: &mut Ui, state: &mut State, newest: Level, first: usize) {
                 }
             }
         });
-        ui.horizontal(|ui| {
-            let label = ui.label("Range").id;
-            let current = newest.flags.range;
-            let list = ComboBox::from_id_salt("range")
-                .selected_text(format!("{} dB", range_text(current)))
-                .show_ui(ui, |ui| {
-                    for range in (0..=4).filter_map(Range::new) {
-                        let text = format!("{} dB", range_text(range));
-                        if ui.selectable_label(range == current, text).clicked() && range != current
-                        {
-                            change(state, Settings { range: Some(range), ..Default::default() });
-                        }
-                    }
-                });
-            list.response.labelled_by(label);
-        });
+        // the meter accepts ranges but does not show them, so offer only the way back
+        if newest.flags.range != Range::FULL {
+            let text = format!("Range {} dB, switch to 30-130 dB", range_text(newest.flags.range));
+            if ui.button(text).clicked() {
+                change(state, Settings { range: Some(Range::FULL), ..Default::default() });
+            }
+        }
         let mut hold = newest.flags.max_hold;
         if ui.checkbox(&mut hold, "Hold maximum").clicked() {
             change(state, Settings { max_hold: Some(hold), ..Default::default() });

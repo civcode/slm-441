@@ -72,6 +72,10 @@ impl Hub {
             store: config.store,
         });
         let (jobs, incoming) = channel();
+        // explains why readings are missing before this moment
+        if let Err(e) = shared.store.log(now(), "started", "measurement started") {
+            eprintln!("slm: cannot store events: {e}");
+        }
         let (open, interval, wanted) = (config.open, config.interval, config.settings);
         let worker_shared = shared.clone();
         // the meter is created in its thread and never leaves it

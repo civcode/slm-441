@@ -1,4 +1,5 @@
 mod client;
+mod mcp;
 mod output;
 mod server;
 
@@ -50,6 +51,8 @@ enum Command {
     Gui,
     /// Measure and store continuously, with a web interface
     Serve(ServeArgs),
+    /// Give AI agents access to the meter (Model Context Protocol)
+    Mcp(McpArgs),
     /// List connected meters
     List,
     /// Print the current sound level once
@@ -64,6 +67,16 @@ enum Command {
     Config(ConfigArgs),
     /// Download the recordings stored in the meter
     Dump(DumpArgs),
+}
+
+#[derive(Args)]
+struct McpArgs {
+    /// Allow agents to change the weighting and the response of the meter
+    #[arg(long)]
+    allow_control: bool,
+    /// Folder for downloaded recordings [default: `recordings` in the data folder]
+    #[arg(long, value_name = "FOLDER")]
+    recordings: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -220,6 +233,12 @@ fn run(cli: &Cli) -> Result {
         #[cfg(feature = "gui")]
         Command::Gui => gui(cli),
         Command::Serve(args) => serve(cli, args),
+        Command::Mcp(args) => {
+            let folder = args.recordings.clone();
+            let folder = folder.unwrap_or_else(|| data_folder(None).join("recordings"));
+            // no other text on standard output: it belongs to the protocol
+            Ok(mcp::run(cli.meter_options(), args.allow_control, folder)?)
+        }
         Command::List => list(cli),
         Command::Read { json } => {
             let reading = Source::open(cli)?.read()?;
@@ -229,6 +248,13 @@ fn run(cli: &Cli) -> Result {
         Command::Watch(args) => watch(cli, args),
         Command::Config(args) => config(cli, args),
         Command::Dump(args) => dump(cli, args),
+    }
+}
+
+impl Cli {
+    /// Only the options that select the meter.
+    fn meter_options(&self) -> Self {
+        Self { sim: self.sim, device: self.device.clone(), trace: self.trace, command: None }
     }
 }
 
@@ -360,11 +386,13 @@ fn serve(cli: &Cli, args: &ServeArgs) -> Result {
     let address = server::start(hub, listener, token)?;
     let host =
         if address.ip().is_unspecified() { "COMPUTER".into() } else { address.ip().to_string() };
-    println!("slm is running. Web interface: http://{host}:{}/{query}", address.port());
+    let mut text =
+        format!("slm is running. Web interface: http://{host}:{}/{query}\n", address.port());
     if !query.is_empty() {
-        println!("The connection is not encrypted. Use it only in a network you trust.");
+        text += "The connection is not encrypted. Use it only in a network you trust.\n";
     }
-    io::stdout().flush()?;
+    // keeps running if nobody reads the output
+    let _ = io::stdout().write_all(text.as_bytes()).and_then(|()| io::stdout().flush());
     loop {
         std::thread::park();
     }

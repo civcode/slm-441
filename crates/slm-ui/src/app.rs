@@ -104,7 +104,7 @@ impl App {
     fn header(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.view, View::Live, "Live");
-            ui.selectable_value(&mut self.view, View::Recordings, "Recordings");
+            ui.selectable_value(&mut self.view, View::Recordings, "Recordings on the meter");
             ui.separator();
             let (color, text) = match &self.state.connected {
                 Some(name) => (style::accent(ui), name.as_str()),
