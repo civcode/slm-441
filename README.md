@@ -125,6 +125,21 @@ pi mcp list
 
 To try it without a meter, add `"--sim"` to `args`.
 
+### Logging
+
+To add the sound level to a system that already records other values:
+
+| Your logger | Use | Needs `slm serve` |
+|---|---|---|
+| Prometheus | `http://localhost:5000/metrics`, see [Prometheus](docs/API.md#prometheus) | yes |
+| A script that asks for values | `http://localhost:5000/v1/level`, see [Current reading](docs/API.md#current-reading) | yes |
+| A script that starts a program | `slm read --json` for one reading, `slm watch --json` for one line per reading | no |
+
+- For permanent logging, run `slm serve`. Then the logger, the window and AI agents can use the meter at the same time.
+- When logging about once a minute, record `leq_1m_db`, the average of the last 60 seconds. `level_db` is only the reading at that moment. `slm read --json` has the average only while `slm serve` is running.
+- Without a meter, there is an error or no line, never an old value. So the log has a gap instead of a wrong number.
+- Turn off "auto off" in the menu of the meter.
+
 ### Readings as JSON
 
 ```json
