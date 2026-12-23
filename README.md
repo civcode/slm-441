@@ -36,6 +36,7 @@ sudo udevadm control --reload
 Switch the meter on and connect it over USB. Add `--sim` to any command to try it without a meter.
 
 ```sh
+slm                                        # open the window
 slm list                                   # connected meters
 slm read                                   # 51.4 dB(A)
 slm watch                                  # one reading per second
@@ -44,6 +45,12 @@ slm config                                 # show the settings
 slm config --weighting A --response slow   # change them
 slm dump -o recordings.csv                 # download recordings from the meter
 ```
+
+### Window
+
+`slm` without a command opens a window with the live level, a chart, the settings and the recordings of the meter. CSV files are saved to your download folder. It needs a display; on a server, use the commands. A version for the browser is planned.
+
+To build a smaller program without the window: `cargo install --locked --path crates/slm --no-default-features`
 
 ### JSON output
 

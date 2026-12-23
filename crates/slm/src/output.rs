@@ -77,6 +77,19 @@ pub fn sessions_csv(out: &mut impl Write, sessions: &[Session]) -> io::Result<()
     Ok(())
 }
 
+/// Times are UTC from the clock of the computer.
+#[cfg(feature = "gui")]
+pub fn levels_csv(out: &mut impl Write, levels: &[slm_ui::Level]) -> io::Result<()> {
+    writeln!(out, "time,level_db,weighting,response")?;
+    for l in levels {
+        let time = jiff::Timestamp::from_millisecond((l.time * 1000.0).round() as i64);
+        let time = time.map(|t| format!("{t:.3}")).unwrap_or_default();
+        let (weighting, response) = (l.flags.weighting.as_str(), l.flags.response.as_str());
+        writeln!(out, "{time},{:.1},{weighting},{response}", l.db())?;
+    }
+    Ok(())
+}
+
 #[derive(Serialize)]
 struct SessionJson {
     start: Option<String>,
