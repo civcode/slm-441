@@ -6,6 +6,8 @@ use slm_protocol::{Flags, HistoryError};
 pub enum Error {
     /// No matching USB device is connected.
     NotFound,
+    /// Another program on this computer is using the meter.
+    Busy,
     /// The meter is connected but could not be opened.
     Open {
         path: String,
@@ -29,6 +31,7 @@ impl fmt::Display for Error {
             Self::NotFound => f.write_str(
                 "no sound level meter found (USB ID 64bd:74e3). Is it switched on and connected?",
             ),
+            Self::Busy => f.write_str("the meter is in use by another slm program"),
             Self::Open { path, message } => {
                 write!(f, "cannot open the meter at {path}: {message}")?;
                 if cfg!(target_os = "linux") {

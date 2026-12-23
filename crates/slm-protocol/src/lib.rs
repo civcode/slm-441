@@ -118,6 +118,11 @@ impl Flags {
         b
     }
 
+    /// The byte as the meter sends it, including the battery bit.
+    pub fn to_byte(self) -> u8 {
+        self.to_settings_byte() | if self.low_battery { 0x80 } else { 0 }
+    }
+
     /// Compares everything a settings command can change.
     pub fn same_settings(self, other: Self) -> bool {
         self.to_settings_byte() == other.to_settings_byte()
@@ -245,6 +250,7 @@ mod tests {
     fn flags_round_trip_without_the_battery_bit() {
         for b in 0..=255u8 {
             assert_eq!(Flags::from_byte(b).to_settings_byte(), b & 0x7F);
+            assert_eq!(Flags::from_byte(b).to_byte(), b);
         }
     }
 

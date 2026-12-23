@@ -1,28 +1,30 @@
-#[cfg(feature = "gui")]
-mod gui;
-mod leq;
+mod client;
 mod output;
+mod server;
 
 use std::fs::OpenOptions;
-use std::io::{self, BufWriter, IsTerminal, Write};
+use std::io::{self, IsTerminal, Write};
+use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use slm_device::protocol::{Range, Response, Weighting};
+use slm_api::protocol::{Range, Response, Weighting};
+use slm_api::{Level, Settings, Stats, csv};
+use slm_core::{AnyMeter, Config, Hub, Opener, Store};
 use slm_device::{
     Direction, Error, HidTransport, Meter, SettingsChange, SimTransport, TraceTransport, Transport,
     list_devices,
 };
 
-use leq::RollingLeq;
+use client::Client;
+use output::Reading;
 
-type AnyMeter = Meter<Box<dyn Transport>>;
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-/// Read, log and configure the SLM-441 USB sound level meter.
+/// Read, log and share sound levels from the SLM-441 USB sound level meter.
 ///
 /// Without a command, `slm` opens the graphical interface.
 #[derive(Parser)]
@@ -46,6 +48,8 @@ enum Command {
     /// Open the graphical interface
     #[cfg(feature = "gui")]
     Gui,
+    /// Measure and store continuously, with a web interface
+    Serve(ServeArgs),
     /// List connected meters
     List,
     /// Print the current sound level once
@@ -60,6 +64,21 @@ enum Command {
     Config(ConfigArgs),
     /// Download the recordings stored in the meter
     Dump(DumpArgs),
+}
+
+#[derive(Args)]
+struct ServeArgs {
+    /// Address to listen on. Use 0.0.0.0:4410 for access from other computers
+    #[arg(long, value_name = "ADDRESS", default_value_t = Client::address())]
+    listen: SocketAddr,
+    /// Seconds between readings [default: as often as the meter has new values]
+    #[arg(short, long, value_parser = parse_interval)]
+    interval: Option<f64>,
+    /// Folder for the database [default: the data folder of the user]
+    #[arg(long, value_name = "FOLDER")]
+    data: Option<PathBuf>,
+    #[command(flatten)]
+    settings: SettingsArgs,
 }
 
 #[derive(Args)]
@@ -80,18 +99,41 @@ struct WatchArgs {
 
 #[derive(Args)]
 struct ConfigArgs {
+    #[command(flatten)]
+    settings: SettingsArgs,
+    /// Hold the maximum. The meter then shows no current levels
+    #[arg(long, value_enum)]
+    max_hold: Option<OnOff>,
+}
+
+#[derive(Args)]
+struct SettingsArgs {
     /// Frequency weighting
     #[arg(long, value_enum, ignore_case = true)]
     weighting: Option<WeightingArg>,
     /// Time weighting
     #[arg(long, value_enum)]
     response: Option<ResponseArg>,
-    /// Measuring range in dB (the SLM-441 may ignore this)
+    /// Measuring range in dB
     #[arg(long, value_enum)]
     range: Option<RangeArg>,
-    /// Hold the maximum (the SLM-441 may ignore this)
-    #[arg(long, value_enum)]
-    max_hold: Option<OnOff>,
+}
+
+impl SettingsArgs {
+    fn settings(&self) -> Settings {
+        Settings {
+            weighting: self.weighting.map(|w| match w {
+                WeightingArg::A => Weighting::A,
+                WeightingArg::C => Weighting::C,
+            }),
+            response: self.response.map(|r| match r {
+                ResponseArg::Fast => Response::Fast,
+                ResponseArg::Slow => Response::Slow,
+            }),
+            range: self.range.and_then(|r| Range::new(r as u8)),
+            max_hold: None,
+        }
+    }
 }
 
 #[derive(Args)]
@@ -177,16 +219,12 @@ fn run(cli: &Cli) -> Result {
     match command {
         #[cfg(feature = "gui")]
         Command::Gui => gui(cli),
+        Command::Serve(args) => serve(cli, args),
         Command::List => list(cli),
         Command::Read { json } => {
-            let reading = open(cli)?.measure()?;
-            let mut out = io::stdout().lock();
-            if *json {
-                writeln!(out, "{}", output::reading_json(&reading, None))?;
-            } else {
-                writeln!(out, "{}", output::reading_text(&reading))?;
-            }
-            Ok(())
+            let reading = Source::open(cli)?.read()?;
+            let text = if *json { reading.json() } else { reading.text() };
+            Ok(writeln!(io::stdout(), "{text}")?)
         }
         Command::Watch(args) => watch(cli, args),
         Command::Config(args) => config(cli, args),
@@ -194,54 +232,175 @@ fn run(cli: &Cli) -> Result {
     }
 }
 
+// ---------- where the data comes from
+
+/// The service if it is running, since only one program can use the meter.
+enum Source {
+    Service(Client),
+    Meter { meter: AnyMeter, minute: Vec<Level> },
+}
+
+impl Source {
+    fn open(cli: &Cli) -> std::result::Result<Self, Error> {
+        if let Some(client) = service(cli) {
+            return Ok(Self::Service(client));
+        }
+        Ok(Self::Meter { meter: opener(cli)()?, minute: Vec::new() })
+    }
+
+    fn read(&mut self) -> Result<Reading> {
+        match self {
+            Self::Service(client) => Ok(serde_json::from_str(&client.get("/v1/level")?)?),
+            Self::Meter { meter, .. } => Ok(Reading::new(&measure(meter)?, None)),
+        }
+    }
+
+    /// Also has the average of the last minute.
+    fn read_next(&mut self) -> Result<Reading> {
+        let Self::Meter { meter, minute } = self else { return self.read() };
+        let level = measure(meter)?;
+        minute.push(level);
+        minute.retain(|l| l.time > level.time - 60.0);
+        Ok(Reading::new(&level, Stats::of_newest(minute.iter().rev()).as_ref()))
+    }
+}
+
+fn measure(meter: &mut AnyMeter) -> std::result::Result<Level, Error> {
+    let r = meter.measure()?;
+    Ok(Level { time: slm_core::now(), tenths_db: r.tenths_db, flags: r.flags })
+}
+
+/// Options for a specific meter always use that meter directly.
+fn service(cli: &Cli) -> Option<Client> {
+    let direct = cli.sim || cli.trace || cli.device.is_some();
+    (!direct).then(|| Client::find(read_token(&data_folder(None)))).flatten()
+}
+
+fn opener(cli: &Cli) -> Opener {
+    let (sim, device, trace) = (cli.sim, cli.device.clone(), cli.trace);
+    Box::new(move || {
+        let transport: Box<dyn Transport> = if sim {
+            Box::new(SimTransport::new((slm_core::now() * 1e6) as u64))
+        } else {
+            Box::new(HidTransport::open(device.as_deref())?)
+        };
+        if !trace {
+            return Ok(Meter::new(transport));
+        }
+        let start = Instant::now();
+        let traced: Box<dyn Transport> =
+            Box::new(TraceTransport::new(transport, move |direction, report| {
+                let arrow = if direction == Direction::ToMeter { "->" } else { "<-" };
+                let bytes = report.map(|b| format!("{b:02X}")).join(" ");
+                eprintln!("{:9.3} {arrow} {bytes}", start.elapsed().as_secs_f64());
+            }));
+        Ok(Meter::new(traced))
+    })
+}
+
+// ---------- service
+
+fn data_folder(chosen: Option<&Path>) -> PathBuf {
+    let default = || dirs::data_dir().unwrap_or_else(|| ".".into()).join("slm");
+    chosen.map_or_else(default, Path::to_owned)
+}
+
+fn read_token(folder: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(folder.join("token")).ok()?;
+    Some(text.trim().to_owned()).filter(|t| !t.is_empty())
+}
+
+/// Reads or creates the token for access from other computers.
+fn token(folder: &Path) -> Result<String> {
+    if let Some(token) = read_token(folder) {
+        return Ok(token);
+    }
+    let mut random = [0; 16];
+    getrandom::fill(&mut random).map_err(|e| format!("cannot create a token: {e}"))?;
+    let token: String = random.iter().map(|b| format!("{b:02x}")).collect();
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(folder.join("token"))?.write_all(token.as_bytes())?;
+    Ok(token)
+}
+
+fn start_hub(
+    cli: &Cli,
+    folder: &Path,
+    interval: Option<Duration>,
+    settings: Settings,
+) -> Result<Hub> {
+    let store = if cli.sim {
+        Store::in_memory()? // invented values must not end up in the real database
+    } else {
+        std::fs::create_dir_all(folder)
+            .map_err(|e| format!("cannot create {}: {e}", folder.display()))?;
+        let file = folder.join("slm.db");
+        Store::open(&file).map_err(|e| format!("cannot open {}: {e}", file.display()))?
+    };
+    let name = if cli.sim { "Simulated meter" } else { "SLM-441" };
+    Ok(Hub::start(Config { name: name.into(), open: opener(cli), store, interval, settings }))
+}
+
+fn serve(cli: &Cli, args: &ServeArgs) -> Result {
+    let folder = data_folder(args.data.as_deref());
+    let listener = TcpListener::bind(args.listen)
+        .map_err(|e| format!("cannot listen on {}: {e}. Is slm already running?", args.listen))?;
+    let interval = args.interval.map(Duration::from_secs_f64);
+    let hub = start_hub(cli, &folder, interval, args.settings.settings())?;
+    let token = if args.listen.ip().is_loopback() {
+        None
+    } else {
+        std::fs::create_dir_all(&folder)?;
+        Some(token(&folder)?)
+    };
+    let query = token.as_ref().map(|t| format!("?token={t}")).unwrap_or_default();
+    let address = server::start(hub, listener, token)?;
+    let host =
+        if address.ip().is_unspecified() { "COMPUTER".into() } else { address.ip().to_string() };
+    println!("slm is running. Web interface: http://{host}:{}/{query}", address.port());
+    if !query.is_empty() {
+        println!("The connection is not encrypted. Use it only in a network you trust.");
+    }
+    io::stdout().flush()?;
+    loop {
+        std::thread::park();
+    }
+}
+
 #[cfg(feature = "gui")]
 fn gui(cli: &Cli) -> Result {
     let unset = |name| std::env::var_os(name).is_none_or(|v| v.is_empty());
     if cfg!(target_os = "linux") && unset("DISPLAY") && unset("WAYLAND_DISPLAY") {
-        return Err(
-            "there is no display to open a window. For the commands, see `slm --help`".into()
-        );
+        let text = "there is no display to open a window. Use `slm serve` for the web interface, \
+                    or see `slm --help`";
+        return Err(text.into());
     }
-    let name = if cli.sim { "Simulated meter" } else { "SLM-441" };
-    let (sim, device, trace) = (cli.sim, cli.device.clone(), cli.trace);
-    let result = gui::run(name.into(), Box::new(move || open_meter(sim, device.as_deref(), trace)));
-    result.map_err(|e| {
-        format!("cannot open a window: {e}\nUse a command instead, see `slm --help`").into()
-    })
+    let url = match service(cli) {
+        Some(client) => client.stream_url(),
+        None => {
+            // other programs can use this service too while the window is open
+            let mut any_port = Client::address();
+            any_port.set_port(0);
+            let address = if cli.sim { any_port } else { Client::address() };
+            let listener = TcpListener::bind(address).or_else(|_| TcpListener::bind(any_port))?;
+            let hub = start_hub(cli, &data_folder(None), None, Settings::default())?;
+            format!("ws://{}/v1/stream", server::start(hub, listener, None)?)
+        }
+    };
+    slm_ui::run(url).map_err(|e| format!("cannot open a window: {e}").into())
 }
 
 #[cfg(not(feature = "gui"))]
 fn gui(_: &Cli) -> Result {
-    Err("this version has no graphical interface, see `slm --help`".into())
+    let text = "this version has no window. Use `slm serve` for the web interface, \
+                or see `slm --help`";
+    Err(text.into())
 }
 
-fn open(cli: &Cli) -> std::result::Result<AnyMeter, Error> {
-    open_meter(cli.sim, cli.device.as_deref(), cli.trace)
-}
-
-fn open_meter(
-    sim: bool,
-    device: Option<&str>,
-    trace: bool,
-) -> std::result::Result<AnyMeter, Error> {
-    let transport: Box<dyn Transport> = if sim {
-        let seed = jiff::Timestamp::now().as_microsecond() as u64;
-        Box::new(SimTransport::new(seed))
-    } else {
-        Box::new(HidTransport::open(device)?)
-    };
-    let transport: Box<dyn Transport> = if trace {
-        let start = Instant::now();
-        Box::new(TraceTransport::new(transport, move |direction, report| {
-            let arrow = if direction == Direction::ToMeter { "->" } else { "<-" };
-            let bytes = report.map(|b| format!("{b:02X}")).join(" ");
-            eprintln!("{:9.3} {arrow} {bytes}", start.elapsed().as_secs_f64());
-        }))
-    } else {
-        transport
-    };
-    Ok(Meter::new(transport))
-}
+// ---------- commands
 
 fn list(cli: &Cli) -> Result {
     let mut out = io::stdout().lock();
@@ -262,60 +421,52 @@ fn list(cli: &Cli) -> Result {
 
 fn watch(cli: &Cli, args: &WatchArgs) -> Result {
     let interval = Duration::from_secs_f64(args.interval);
-    let mut meter = match open(cli) {
-        Ok(m) => Some(m),
+    let mut source = match Source::open(cli) {
+        Ok(s) => Some(s),
         Err(e @ Error::NotFound) if args.wait => {
             eprintln!("slm: {e} Waiting ...");
             None
         }
         Err(e) => return Err(e.into()),
     };
-    let mut leq = RollingLeq::new(Duration::from_secs(60));
     let mut next = Instant::now();
     let mut printed = 0;
     let mut problem = String::new();
 
     while args.count.is_none_or(|n| printed < n) {
-        let Some(m) = &mut meter else {
-            sleep(Duration::from_secs(2));
-            match open(cli) {
-                Ok(m) => {
-                    eprintln!("slm: connected");
-                    meter = Some(m);
-                    next = Instant::now();
-                    problem.clear();
-                }
-                Err(Error::NotFound) => {}
-                // say why once, not every two seconds
-                Err(e) if e.to_string() != problem => {
-                    problem = e.to_string();
-                    eprintln!("slm: {problem}");
-                }
-                Err(_) => {}
-            }
-            continue;
+        let result = match &mut source {
+            Some(s) => s.read_next(),
+            None => Source::open(cli).map_err(Into::into).and_then(|mut s| {
+                let first = s.read_next()?;
+                source = Some(s);
+                Ok(first)
+            }),
         };
-        match m.measure() {
+        match result {
             Ok(reading) => {
-                let now = Instant::now();
-                let average = leq.add(now, reading.db(), reading.flags.weighting);
-                let mut out = io::stdout().lock();
-                if args.json {
-                    writeln!(out, "{}", output::reading_json(&reading, Some(average)))?;
-                } else {
-                    writeln!(out, "{}", output::reading_line(&reading, average))?;
+                if !problem.is_empty() {
+                    eprintln!("slm: connected");
+                    problem.clear();
+                    next = Instant::now();
                 }
+                let text = if args.json { reading.json() } else { reading.line() };
+                let mut out = io::stdout().lock();
+                writeln!(out, "{text}")?;
                 out.flush()?;
                 printed += 1;
                 // keep to the grid without catching up on missed readings
-                next += interval;
-                next = next.max(now);
-                sleep(next.saturating_duration_since(now));
+                next = (next + interval).max(Instant::now());
+                sleep(next.saturating_duration_since(Instant::now()));
             }
             // a gap is a gap: nothing is written to standard output
             Err(e) => {
-                eprintln!("slm: {e}. Reconnecting ...");
-                meter = None;
+                source = None;
+                // say why once, not every two seconds
+                if e.to_string() != problem {
+                    problem = e.to_string();
+                    eprintln!("slm: {problem}. Trying again ...");
+                }
+                sleep(Duration::from_secs(2));
             }
         }
     }
@@ -323,103 +474,73 @@ fn watch(cli: &Cli, args: &WatchArgs) -> Result {
 }
 
 fn config(cli: &Cli, args: &ConfigArgs) -> Result {
-    let change = SettingsChange {
-        weighting: args.weighting.map(|w| match w {
-            WeightingArg::A => Weighting::A,
-            WeightingArg::C => Weighting::C,
-        }),
-        response: args.response.map(|r| match r {
-            ResponseArg::Fast => Response::Fast,
-            ResponseArg::Slow => Response::Slow,
-        }),
-        range: args.range.and_then(|r| Range::new(r as u8)),
-        max_hold: args.max_hold.map(|v| v == OnOff::On),
-    };
-    let mut meter = open(cli)?;
-    let (flags, error) = if change.is_empty() {
-        (meter.measure()?.flags, None)
-    } else {
-        match meter.configure(change) {
-            Ok(flags) => (flags, None),
-            Err(e @ Error::SettingsNotApplied { actual, .. }) => (actual, Some(e)),
-            Err(e) => return Err(e.into()),
+    let wanted =
+        Settings { max_hold: args.max_hold.map(|v| v == OnOff::On), ..args.settings.settings() };
+    let mut source = Source::open(cli)?;
+    let mut error = None;
+    if wanted != Settings::default() {
+        match &mut source {
+            Source::Service(client) => {
+                let body = serde_json::to_string(&wanted)?;
+                client.put("/v1/settings", &body)?;
+            }
+            Source::Meter { meter, .. } => {
+                let Settings { weighting, response, range, max_hold } = wanted;
+                match meter.configure(SettingsChange { weighting, response, range, max_hold }) {
+                    Ok(_) => {}
+                    Err(e @ Error::SettingsNotApplied { .. }) => error = Some(e),
+                    Err(e) => return Err(e.into()),
+                }
+            }
         }
-    };
-    write!(io::stdout().lock(), "{}", output::settings_text(flags))?;
+    }
+    write!(io::stdout(), "{}", source.read()?.settings())?;
     error.map_or(Ok(()), |e| Err(e.into()))
 }
 
 fn dump(cli: &Cli, args: &DumpArgs) -> Result {
-    let mut meter = open(cli)?;
-    // create the file before the download, so that a long one is not wasted
-    let file = args.output.as_deref().map(|p| create(p, args.force)).transpose()?;
-    let progress = io::stderr().is_terminal();
-    let sessions = meter.download(|bytes| {
-        if progress && bytes % 800 == 0 {
-            eprint!("\r{} kB received", bytes / 1000);
-        }
-    });
-    if progress {
-        eprint!("\r                    \r");
+    if let Some(path) = args.output.as_deref().filter(|p| p.exists() && !args.force) {
+        let name = path.display();
+        return Err(format!("{name} already exists, use --force to overwrite it").into());
     }
-    let sessions = match (sessions, &args.output) {
-        (Ok(s), _) => s,
-        (Err(e), Some(path)) if !args.force => {
-            // remove the empty file created above
-            let _ = std::fs::remove_file(path);
-            return Err(e.into());
+    let text = match Source::open(cli)? {
+        Source::Service(client) => {
+            eprintln!("Downloading through the slm service ...");
+            client.post(match args.format {
+                DumpFormat::Csv => "/v1/import?format=csv",
+                DumpFormat::Json => "/v1/import",
+            })?
         }
-        (Err(e), _) => return Err(e.into()),
+        Source::Meter { mut meter, .. } => {
+            let progress = io::stderr().is_terminal();
+            let sessions = meter.download(|bytes| {
+                if progress && bytes % 800 == 0 {
+                    eprint!("\r{} kB received", bytes / 1000);
+                }
+            });
+            if progress {
+                eprint!("\r                    \r");
+            }
+            let sessions = sessions?;
+            let samples: usize = sessions.iter().map(|s| s.samples.len()).sum();
+            match sessions.len() {
+                // seen on a real meter: the memory looks empty until the recording ends
+                0 => {
+                    eprintln!("no recordings. If one is still running on the meter, stop it first");
+                }
+                1 => eprintln!("1 recording, {samples} samples"),
+                n => eprintln!("{n} recordings, {samples} samples"),
+            }
+            match args.format {
+                DumpFormat::Csv => csv::sessions(&sessions),
+                DumpFormat::Json => output::sessions_json(&sessions),
+            }
+        }
     };
-    let mut out: BufWriter<Box<dyn Write>> = BufWriter::new(match file {
-        Some(f) => Box::new(f),
-        None => Box::new(io::stdout().lock()),
-    });
-    match args.format {
-        DumpFormat::Csv => output::sessions_csv(&mut out, &sessions)?,
-        DumpFormat::Json => output::sessions_json(&mut out, &sessions)?,
-    }
-    out.flush()?;
-    let samples: usize = sessions.iter().map(|s| s.samples.len()).sum();
-    match sessions.len() {
-        // seen on a real meter: the memory looks empty until the recording ends
-        0 => eprintln!("no recordings. If one is still running on the meter, stop it first"),
-        1 => eprintln!("1 recording, {samples} samples"),
-        n => eprintln!("{n} recordings, {samples} samples"),
-    }
-    Ok(())
-}
-
-/// Never truncates an existing file before the download has succeeded.
-fn create(path: &Path, force: bool) -> Result<Box<dyn Write>> {
-    if force {
-        return Ok(Box::new(LazyFile { path: path.to_owned(), file: None }));
-    }
-    match OpenOptions::new().write(true).create_new(true).open(path) {
-        Ok(f) => Ok(Box::new(f)),
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-            Err(format!("{} already exists, use --force to overwrite it", path.display()).into())
-        }
-        Err(e) => Err(format!("cannot create {}: {e}", path.display()).into()),
-    }
-}
-
-/// Replaces the file on the first write.
-struct LazyFile {
-    path: PathBuf,
-    file: Option<std::fs::File>,
-}
-
-impl Write for LazyFile {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if self.file.is_none() {
-            self.file = Some(std::fs::File::create(&self.path)?);
-        }
-        self.file.as_mut().expect("just created").write(buf)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.file.as_mut().map_or(Ok(()), Write::flush)
+    match &args.output {
+        Some(path) => std::fs::write(path, text)
+            .map_err(|e| format!("cannot write {}: {e}", path.display()).into()),
+        None => Ok(io::stdout().write_all(text.as_bytes())?),
     }
 }
 

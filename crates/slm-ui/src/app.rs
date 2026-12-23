@@ -3,11 +3,13 @@ use std::time::Duration;
 
 use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Ui, vec2};
 use egui_plot::{GridInput, HoverPosition};
-use slm_protocol::Session;
+use slm_api::protocol::Session;
 
-use crate::{Backend, Event, Level, Request, live, recordings, style};
+use slm_api::{Event, Level, Request, csv};
 
-/// Readings kept in memory: 24 hours at one per second.
+use crate::{Backend, live, recordings, save, style};
+
+/// Readings kept in memory: 12 hours at two per second.
 const MAX_LEVELS: usize = 86_400;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -27,6 +29,13 @@ pub(crate) struct State {
     /// Bytes received while a download is running.
     pub importing: Option<usize>,
     pub requests: Vec<Request>,
+    pub save: Option<Save>,
+}
+
+/// What to save as a file.
+pub(crate) enum Save {
+    Levels,
+    Recordings,
 }
 
 /// The application.
@@ -51,6 +60,7 @@ impl App {
                 selected: 0,
                 importing: None,
                 requests: Vec::new(),
+                save: None,
             },
             view: View::Live,
             notice: None,
@@ -61,6 +71,7 @@ impl App {
         while let Some(event) = self.backend.next_event() {
             let s = &mut self.state;
             match event {
+                Event::History(levels) => s.levels = levels.into(),
                 Event::Connected { name } => {
                     s.connected = Some(name);
                     s.problem = None;
@@ -82,7 +93,6 @@ impl App {
                     s.selected = 0;
                     s.recordings = Some(list);
                 }
-                Event::Saved(path) => self.notice = Some((format!("Saved to {path}"), false)),
                 Event::Failed(message) => {
                     s.importing = None;
                     self.notice = Some((message, true));
@@ -146,6 +156,19 @@ impl App {
         }
         for request in self.state.requests.drain(..) {
             self.backend.request(request);
+        }
+        if let Some(what) = self.state.save.take() {
+            let result = match what {
+                Save::Levels => save::save("levels", &csv::levels(&self.state.levels)),
+                Save::Recordings => {
+                    let list = self.state.recordings.as_deref().unwrap_or_default();
+                    save::save("recordings", &csv::sessions(list))
+                }
+            };
+            self.notice = Some(match result {
+                Ok(text) => (text, false),
+                Err(text) => (text, true),
+            });
         }
         // keeps the time axis moving when no readings arrive
         ui.ctx().request_repaint_after(Duration::from_secs(1));

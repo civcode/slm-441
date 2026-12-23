@@ -1,0 +1,14 @@
+# Runs slm in the background for one user:
+#   cp packaging/linux/slm.service ~/.config/systemd/user/
+#   systemctl --user enable --now slm
+#   sudo loginctl enable-linger "$USER"   # also without being logged in
+[Unit]
+Description=Sound level meter (slm)
+
+[Service]
+ExecStart=%h/.cargo/bin/slm serve --response slow
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

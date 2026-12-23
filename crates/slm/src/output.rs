@@ -1,93 +1,103 @@
-use std::fmt::Write as _;
-use std::io::{self, Write};
+//! Text and JSON for people and other programs. Documented in `docs/API.md`.
 
-use serde::Serialize;
-use slm_device::protocol::{Flags, Range, Reading, Session};
+use serde::{Deserialize, Serialize};
+use slm_api::protocol::Session;
+use slm_api::{Level, Stats, csv, range_text};
+use slm_core::Bucket;
 
-#[derive(Serialize)]
-struct ReadingJson {
-    time: String,
-    level_db: f64,
-    /// Energy average of the last 60 s, only when watching.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    leq_1m_db: Option<f64>,
-    weighting: &'static str,
-    response: &'static str,
-    max_hold: bool,
+/// One reading.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Reading {
+    pub time: String,
+    pub level_db: f64,
+    /// Energy average of the last 60 s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leq_1m_db: Option<f64>,
+    pub weighting: String,
+    pub response: String,
+    pub max_hold: bool,
     /// `null` if the meter reports an unknown range.
-    range: Option<String>,
-    low_battery: bool,
+    pub range: Option<String>,
+    pub low_battery: bool,
 }
 
-pub fn reading_json(r: &Reading, leq: Option<f64>) -> String {
-    let json = ReadingJson {
-        time: format!("{:.3}", jiff::Timestamp::now()),
-        level_db: r.db(),
-        leq_1m_db: leq.map(|v| (v * 10.0).round() / 10.0),
-        weighting: r.flags.weighting.as_str(),
-        response: r.flags.response.as_str(),
-        max_hold: r.flags.max_hold,
-        range: range_text(r.flags.range),
-        low_battery: r.flags.low_battery,
-    };
-    serde_json::to_string(&json).expect("plain data")
+pub fn tenth(v: f64) -> f64 {
+    (v * 10.0).round() / 10.0
 }
 
-pub fn reading_text(r: &Reading) -> String {
-    let mut s = format!("{:.1} dB({})", r.db(), r.flags.weighting.as_str());
-    if r.flags.max_hold {
-        s += "  MAX";
-    }
-    if r.flags.low_battery {
-        s += "  low battery";
-    }
-    s
-}
-
-pub fn reading_line(r: &Reading, leq: f64) -> String {
-    let time = jiff::Zoned::now().strftime("%H:%M:%S");
-    format!("{time}  {}  1 min average {leq:.1}", reading_text(r))
-}
-
-pub fn settings_text(f: Flags) -> String {
-    let on_off = |v| if v { "on" } else { "off" };
-    let mut s = String::new();
-    let _ = writeln!(s, "weighting  {}", f.weighting.as_str());
-    let _ = writeln!(s, "response   {}", f.response.as_str());
-    let _ = writeln!(s, "range      {}", range_text(f.range).unwrap_or_else(|| "unknown".into()));
-    let _ = writeln!(s, "max hold   {}", on_off(f.max_hold));
-    let _ = writeln!(s, "battery    {}", if f.low_battery { "low" } else { "ok" });
-    s
-}
-
-fn range_text(r: Range) -> Option<String> {
-    r.limits().map(|(lo, hi)| format!("{lo}-{hi}"))
-}
-
-/// Times are from the clock of the meter and have no time zone.
-pub fn sessions_csv(out: &mut impl Write, sessions: &[Session]) -> io::Result<()> {
-    writeln!(out, "recording,time,level_db,weighting,response")?;
-    for (n, s) in sessions.iter().enumerate() {
-        let (weighting, response) = (s.flags.weighting.as_str(), s.flags.response.as_str());
-        for (i, sample) in s.samples.iter().enumerate() {
-            let time = s.time_of(i).map(|t| t.to_string()).unwrap_or_default();
-            writeln!(out, "{},{time},{:.2},{weighting},{response}", n + 1, sample.db())?;
+impl Reading {
+    pub fn new(level: &Level, last_minute: Option<&Stats>) -> Self {
+        let f = level.flags;
+        Self {
+            time: csv::utc(level.time),
+            level_db: level.db(),
+            leq_1m_db: last_minute.map(|s| tenth(s.leq())),
+            weighting: f.weighting.as_str().into(),
+            response: f.response.as_str().into(),
+            max_hold: f.max_hold,
+            range: f.range.limits().map(|_| range_text(f.range)),
+            low_battery: f.low_battery,
         }
     }
-    Ok(())
+
+    pub fn json(&self) -> String {
+        serde_json::to_string(self).expect("plain data")
+    }
+
+    pub fn text(&self) -> String {
+        let mut s = format!("{:.1} dB({})", self.level_db, self.weighting);
+        if self.max_hold {
+            s += "  MAX hold";
+        }
+        if self.low_battery {
+            s += "  low battery";
+        }
+        s
+    }
+
+    /// With the local time and the average.
+    pub fn line(&self) -> String {
+        let time = self.time.parse::<jiff::Timestamp>().unwrap_or_else(|_| jiff::Timestamp::now());
+        let time = time.to_zoned(jiff::tz::TimeZone::system()).strftime("%H:%M:%S");
+        match self.leq_1m_db {
+            Some(leq) => format!("{time}  {}  1 min average {leq:.1}", self.text()),
+            None => format!("{time}  {}", self.text()),
+        }
+    }
+
+    pub fn settings(&self) -> String {
+        format!(
+            "weighting  {}\nresponse   {}\nrange      {}\nmax hold   {}\nbattery    {}\n",
+            self.weighting,
+            self.response,
+            self.range.as_deref().unwrap_or("unknown"),
+            if self.max_hold { "on" } else { "off" },
+            if self.low_battery { "low" } else { "ok" }
+        )
+    }
 }
 
-/// Times are UTC from the clock of the computer.
-#[cfg(feature = "gui")]
-pub fn levels_csv(out: &mut impl Write, levels: &[slm_ui::Level]) -> io::Result<()> {
-    writeln!(out, "time,level_db,weighting,response")?;
-    for l in levels {
-        let time = jiff::Timestamp::from_millisecond((l.time * 1000.0).round() as i64);
-        let time = time.map(|t| format!("{t:.3}")).unwrap_or_default();
-        let (weighting, response) = (l.flags.weighting.as_str(), l.flags.response.as_str());
-        writeln!(out, "{time},{:.1},{weighting},{response}", l.db())?;
+#[derive(Serialize)]
+pub struct StatsJson {
+    start: String,
+    weighting: &'static str,
+    leq_db: f64,
+    min_db: f64,
+    max_db: f64,
+    readings: u64,
+}
+
+impl From<&Bucket> for StatsJson {
+    fn from(b: &Bucket) -> Self {
+        Self {
+            start: csv::utc(b.start),
+            weighting: b.weighting.as_str(),
+            leq_db: tenth(b.stats.leq()),
+            min_db: b.stats.min(),
+            max_db: b.stats.max(),
+            readings: b.stats.count,
+        }
     }
-    Ok(())
 }
 
 #[derive(Serialize)]
@@ -99,7 +109,8 @@ struct SessionJson {
     levels_db: Vec<f64>,
 }
 
-pub fn sessions_json(out: &mut impl Write, sessions: &[Session]) -> io::Result<()> {
+/// Recordings. Times are from the clock of the meter and have no time zone.
+pub fn sessions_json(sessions: &[Session]) -> String {
     let json: Vec<_> = sessions
         .iter()
         .map(|s| SessionJson {
@@ -110,6 +121,5 @@ pub fn sessions_json(out: &mut impl Write, sessions: &[Session]) -> io::Result<(
             levels_db: s.samples.iter().map(|x| x.db()).collect(),
         })
         .collect();
-    serde_json::to_writer(&mut *out, &json)?;
-    writeln!(out)
+    serde_json::to_string(&json).expect("plain data") + "\n"
 }

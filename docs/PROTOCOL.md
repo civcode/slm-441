@@ -4,8 +4,8 @@
 |---|---|
 | Device | SLM-441 handheld digital sound level meter, probably a rebranded Benetech GT1355A. Enumerates as `64bd:74e3 NATIONS N32g45xCustm HID` |
 | Vendor software | SoundLab 2.0, installer `SoundLabSetup20250402_03.exe` |
-| Document version | 1.3, 2026-12-23 ([changes](#appendix-d-changes)) |
-| Basis | Decompiled vendor software, test runs of its protocol library, the user manual, and public notes on the older GM1356 meter, which has the same VID:PID. The decompiled protocol library was recompiled to a bit-identical file, so its logic is known exactly. **Live readings (`B3`), changing weighting and response (`56`) and downloading a recording (`B5`, `C4`) were confirmed on a real SLM-441 under Linux on 2026-12-23.** |
+| Document version | 1.4, 2026-12-23 ([changes](#appendix-d-changes)) |
+| Basis | Decompiled vendor software, test runs of its protocol library, the user manual, and public notes on the older GM1356 meter, which has the same VID:PID. The decompiled protocol library was recompiled to a bit-identical file, so its logic is known exactly. **All four commands were confirmed on a real SLM-441 under Linux on 2026-12-23.** |
 
 ## Contents
 
@@ -103,11 +103,18 @@ Descriptors of a real SLM-441:
 | Interface | 0, HID, one configuration |
 | Interrupt IN | `0x81`, 8 bytes, polling interval 10 ms |
 | Interrupt OUT | `0x02`, 8 bytes, polling interval 10 ms |
-| Report descriptor | 52 bytes, two usages |
+| Report descriptor | 52 bytes, two usages, vendor-defined usage page `FFA0`, 8 bytes in each direction, no report ID |
 | Power | bus powered, 100 mA |
 | Serial number | none, so two meters can only be told apart by their USB port |
 
 Two independent GM1356 projects report the same endpoints **[P]**. Other models may still differ, so read the addresses from the descriptors if you use libusb. A HID API such as HIDAPI, hidraw or WebHID handles this for you. HIDAPI may list the meter twice with the same path, once per usage.
+
+The report descriptor of a real SLM-441:
+
+```
+06 A0 FF 09 01 A1 01 09 02 A1 00 06 A1 FF 09 03 09 04 15 80 25 7F 35 00 45 FF
+75 08 95 08 81 02 09 05 09 06 15 80 25 7F 35 00 45 FF 75 08 95 08 91 02 C0 C0
+```
 
 ### 3.4 Report-ID byte in each API
 
@@ -141,7 +148,14 @@ Then run `sudo udevadm control --reload && sudo udevadm trigger` and replug the 
 
 ### 3.6 Connecting
 
-Switch the meter on, then plug it in **[M]**. The meter shows `USB` on its display when connected **[M]**. The app should handle removal at any time: treat a read or write error as a disconnect, close the handle, and look for the VID:PID again.
+Switch the meter on, then plug it in **[M]**. The meter shows `USB` on its display when connected **[M]**.
+
+Measured on a real SLM-441:
+
+- **Switched off means disconnected.** A meter that is switched off disappears from USB, even if it is still plugged in. Its auto off function does the same during a measurement and can only be disabled on the meter.
+- **The first request can be lost.** After the meter connects, the first request may get no reply, and further writes on the same handle then time out after about 5 s. Closing and opening the device again solves this. So reopen the device after the first request without a reply.
+- **Settings are lost.** After switching off and on, `slow` was back to `fast`. Set the wanted settings again after every connection.
+ The app should handle removal at any time: treat a read or write error as a disconnect, close the handle, and look for the VID:PID again.
 
 ## 4. Message rules
 
@@ -178,7 +192,7 @@ Copy what the vendor app sends:
 
 Since both values are used for `B3` and `C4`, the meter evidently ignores the padding of these two **[I]**.
 
-**If `B3` gets no reply, change the padding.** One GM1356 project treats bytes 1–3 of `B3` as an ID and reports that a restarted program got no answer until it sent different bytes **[P]**. Another GM1356 project found these bytes irrelevant **[P]**, and the current vendor app sends constant bytes, so this meter should not need it. As a precaution, the reference code switches between `00` and `23` when it retries.
+**If `B3` gets no reply, change the padding.** One GM1356 project treats bytes 1–3 of `B3` as an ID and reports that a restarted program got no answer until it sent different bytes **[P]**. Another GM1356 project found these bytes irrelevant **[P]**, and the current vendor app sends constant bytes, so this meter should not need it: 400 identical requests in a row were all answered by a real SLM-441. As a precaution, the reference code switches between `00` and `23` when it retries.
 
 ## 5. The flags byte
 
@@ -203,9 +217,9 @@ The same layout is used in live readings, the settings command and recording hea
 
 Notes on this model:
 
-- The settings dialog of the analysed app version contains a range selector, but the manual's picture of that dialog does not show one. The manual lists only 30–130 dB(A) and 35–130 dB(C). The meter may ignore codes 1–4 **[I]**.
+- A real SLM-441 accepts all five range codes and reports them back, although its manual lists only 30–130 dB(A) and 35–130 dB(C). Whether the range changes the measurement was not checked.
 - Sources disagree on code 1: the vendor code and one GM1356 project say 30–80 dB, another GM1356 document says 30–60 dB, and one GM1356 manual lists 40–90 dB instead **[P]**. It may depend on the model.
-- MAX hold is supported in the vendor code, but its checkbox is hidden in the app. The meter may ignore it **[I]**.
+- MAX hold works on a real SLM-441, although its checkbox is hidden in the vendor app. After switching it on, the level fell once within 0.5 s and only rose afterwards. While it is on, the reply contains the held maximum and not the current level, so do not use it for averages.
 - After changing either one, read the flags back and show what the meter reports.
 
 ## 6. Command `B3`: read current level
@@ -232,10 +246,11 @@ level_dB = int16((byte0 << 8) | byte1) / 10
 The vendor code treats the value as signed. Within the meter's 30–130 dB range this makes no difference.
 
 - One GM1356 README gives the unit as hundredths of a dB. The vendor code and two other GM1356 projects divide by 10, which also fits the meter's 0.1 dB resolution.
-- Bytes 3–7 can hold any value, including `FF`. A real GM1356 capture shows `9B 90 DD C0 FF` there **[P]**. Do not treat an `FF` in a live reply as an end marker.
+- Bytes 3–7 can hold any value, including `FF`. They look like leftovers of earlier messages: `00` after switching on, `FF` after a download. A real GM1356 capture shows `9B 90 DD C0 FF` there **[P]**. Do not treat an `FF` in a live reply as an end marker.
 - The reply contains no known timestamp. The vendor app stamps live readings with the computer's clock; do the same.
 - **Under- and over-range:** the vendor app shows UNDER when the level is below the range's lower limit and OVER when it is above the upper limit. There is no flag for this; compare the numbers yourself.
-- **Poll rate:** the vendor app offers one reading every 1 to 99 s. The meter measures 8 times per second in FAST and once per second in SLOW **[M]**, so polling faster than every 125 ms (FAST) or 1000 ms (SLOW) should give no new information. Faster than once per second is untested.
+- **Poll rate:** on a real SLM-441, the level changes about every 500 ms in FAST and every 1000 ms in SLOW, although the manual claims 8 measurements per second. Polling more often gives no new information. A reply takes about 16 ms.
+- `B3` also works while the meter is recording and does not disturb the recording.
 
 This command is also how you read the current settings; there is no separate query.
 
@@ -400,7 +415,7 @@ C4 00 00 00 00 00 00 00  ->  01 45 63 2E 3F C6 04 FF
 
 ### 8.7 Download size
 
-A full memory of 43,000 samples is about 64,500 bytes, or roughly 8,064 `C4` round trips. With a polling interval of 10 ms per direction, expect up to about 20 ms per round trip and so up to about 3 minutes **[I]**. The total is not announced in advance, so show received bytes or samples and not a percentage. Run the download outside the UI thread.
+A full memory of 43,000 samples is about 64,500 bytes, or roughly 8,064 `C4` round trips. A real SLM-441 needs about 23 ms per block, so about 3 minutes. The total is not announced in advance, so show received bytes or samples and not a percentage. Run the download outside the UI thread.
 
 ## 9. Timing, retries and error handling
 
@@ -453,16 +468,9 @@ The low and high alarm values in SoundLab are used only by the PC application an
 
 | # | Question | How to check |
 |---|---|---|
-| 1 | Content of the report descriptor | `cat /sys/class/hidraw/hidrawN/device/report_descriptor \| xxd` |
-| 2 | Bytes 3–7 of the `B3` reply (also unexplained on the GM1356) | Run `live` from the reference code, which prints raw bytes, and watch them while changing the clock, level and settings |
-| 3 | Bytes 1–7 of the `C4` and `EF` acknowledgements | Print them. `EF` might include a size |
-| 4 | Whether range codes 1–4 and MAX hold work on this model | Write each one, read the flags back and watch the display |
-| 5 | Filling of an odd-numbered last sample | Record 11 samples and look at the last 3-byte record |
-| 6 | Fastest useful poll rate | Poll at 125 ms in FAST and count repeated values |
-| 7 | Whether settings written over USB survive a power cycle | Write, switch off and on, read |
-| 8 | Whether `B3` works during an active recording (a download does not, see section 8.2) | Poll with `B3` while the meter is recording |
-
-| 9 | Whether `B3` with unchanged padding is always answered | Restart the program several times and check that the first `B3` gets a reply |
+| 1 | Whether range codes 1–4 change the measurement or only the display | Compare levels near the limits of a range |
+| 2 | Filling of an odd-numbered last sample. All recordings seen so far had an even count | Record an odd number of samples and look at the last 3-byte record |
+| 3 | Bytes 1–7 of the `C4` and `EF` acknowledgements, for example `C4 F6 40 FF FF FF FF FF` and `EF 7E 40 00 00 00 00 00`. They look like leftovers | Compare many of them |
 
 None of these prevents a working implementation of sections 6 to 8.
 
@@ -777,6 +785,8 @@ From the user manual, useful for validation and user interface limits.
 | [classilla GM1356 gist](https://gist.github.com/classilla/4b8780e853e4d93eba8fa5ef789d9c47) | Cross-check: 8-byte transfers, big-endian 0.1 dB, endpoints, macOS remark (GM1356) |
 
 ## Appendix D: changes
+
+**1.4** Measurements from a real SLM-441: reply time, update rate, ranges, MAX hold, behaviour after switching on and off, readings during a recording, report descriptor. Corrected the update rate, which the manual gives too high.
 
 **1.3** Live readings, changing weighting and response, downloading a recording, report length, missing report IDs and endpoints confirmed on a real SLM-441. Added its descriptors and its behaviour during a recording.
 

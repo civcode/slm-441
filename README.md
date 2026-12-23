@@ -2,7 +2,7 @@
 
 `slm` reads, logs and configures the **SLM-441** USB sound level meter on Linux, Windows and macOS, without the vendor's Windows software.
 
-> **Status: early.** All commands work with a real SLM-441 on Linux. Windows and macOS have only been tested with a simulated meter, see [Checks with a real meter](#checks-with-a-real-meter).
+> **Status: early.** All commands except the new `slm serve` and the window were tested with a real SLM-441 on Linux. Windows and macOS have only been tested with a simulated meter, see [Checks with a real meter](#checks-with-a-real-meter).
 
 ## Supported meters
 
@@ -31,7 +31,24 @@ sudo cp packaging/linux/60-slm-441.rules /etc/udev/rules.d/
 sudo udevadm control --reload
 ```
 
-The rule gives access to the user logged in at the local screen only. For use over SSH or on a machine without a desktop, add `GROUP="plugdev"` to the rule and make sure your user is in that group.
+This rule gives access to the user at the local screen. For a computer without a screen, or over SSH, make your user the owner instead:
+
+```sh
+sed "s/TAG+=\"uaccess\"/OWNER=\"$USER\"/" packaging/linux/60-slm-441.rules | sudo tee /etc/udev/rules.d/60-slm-441.rules
+sudo udevadm control --reload
+```
+
+### With the web interface
+
+The web interface has to be built once before installing. The script says what to install if something is missing.
+
+```sh
+rustup target add wasm32-unknown-unknown
+scripts/build-web.sh
+cargo install --locked --path crates/slm
+```
+
+`--no-default-features` leaves out the window, for servers. The web interface stays.
 
 ## Use
 
@@ -39,6 +56,7 @@ Switch the meter on and connect it over USB. Add `--sim` to any command to try i
 
 ```sh
 slm                                        # open the window
+slm serve                                  # measure and store all the time, with web interface
 slm list                                   # connected meters
 slm read                                   # 51.4 dB(A)
 slm watch                                  # one reading per second
@@ -48,30 +66,33 @@ slm config --weighting A --response slow   # change them
 slm dump -o recordings.csv                 # download recordings from the meter
 ```
 
-### Window
+### Permanent measurement
 
-`slm` without a command opens a window with the live level, a chart, the settings and the recordings of the meter. CSV files are saved to your download folder. It needs a display; on a server, use the commands. A version for the browser is planned.
+`slm serve` measures all the time, stores every reading and shows it at <http://localhost:4410>. All other commands and the window then use this service, so they work at the same time. It keeps the settings of the meter, which the meter itself forgets when it is switched off.
 
-To build a smaller program without the window: `cargo install --locked --path crates/slm --no-default-features`
+- **From another computer:** `ssh -L 4410:localhost:4410 USER@COMPUTER`, then open <http://localhost:4410>
+- **For loggers:** `GET /v1/level` or `/metrics` for Prometheus, see [HTTP interface](docs/API.md)
+- **In the background on Linux:** see `packaging/linux/slm.service`
+- **Data:** in `slm.db` (SQLite) in the data folder of the user, on Linux `~/.local/share/slm`. Expect 1 to 3 MB per day.
 
-### JSON output
+Turn off "auto off" in the menu of the meter. Otherwise it switches itself off, even while connected.
+
+### Readings as JSON
 
 ```json
-{"time":"2026-12-23T13:11:44.088Z","level_db":39.8,"leq_1m_db":40.2,"weighting":"A","response":"fast","max_hold":false,"range":"30-130","low_battery":false}
+{"time":"2026-12-23T13:11:44.088Z","level_db":39.8,"leq_1m_db":40.2,"weighting":"A","response":"slow","max_hold":false,"range":"30-130","low_battery":false}
 ```
 
 - `time` is UTC from the computer.
 - `leq_1m_db` is the average of the last 60 seconds. Use it instead of averaging `level_db` yourself: decibels are logarithmic, so their plain mean is too low.
 - Do not mix dB(A) and dB(C) values. The buttons on the meter can change `weighting` at any time.
-- If the meter is disconnected, `slm watch` writes messages to standard error and nothing to standard output, then reconnects by itself. Add `--wait` to start before the meter is connected.
-- When reading once per second, set the meter to `slow`. In `fast`, short peaks between two readings are missed.
+- If the meter is disconnected, `slm watch` writes a message to standard error and nothing to standard output, then continues by itself. Add `--wait` to start before the meter is connected.
+- When reading once per second, set the meter to `slow`. In `fast` it has two new values per second.
 
 ### Recordings from the meter
 
 - Stop a running recording before `slm dump`, otherwise the memory looks empty.
 - The times come from the clock of the meter, which can only be set in its own menu (SET, date&time). Check it before recording.
-
-Only one program should use the meter at a time.
 
 ## Checks with a real meter
 
@@ -85,14 +106,15 @@ If something goes wrong, `--trace` shows the raw messages. Please open an issue 
 
 ## Limits of the meter
 
-Over USB, only the weighting and the response can be changed. The clock, alarms, automatic switch-off, starting and deleting recordings are only available on the meter itself. For long measurements, turn off "auto off" in its menu.
+Over USB, only the weighting, the response, the range and MAX hold can be changed. The clock, alarms, automatic switch-off, starting and deleting recordings are only available on the meter itself.
 
 This is not a certified measuring instrument. The accuracy is that of the meter.
 
 ## Documentation
 
 - [USB protocol](docs/PROTOCOL.md), complete enough for implementations in other languages
-- [Architecture and plan](docs/ARCHITECTURE.md): service, web and desktop interface, MCP server
+- [HTTP interface](docs/API.md) for loggers and scripts
+- [Architecture and plan](docs/ARCHITECTURE.md)
 
 ## Development
 

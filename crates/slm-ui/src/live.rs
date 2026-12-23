@@ -2,11 +2,12 @@ use std::ops::RangeInclusive;
 
 use eframe::egui::{self, CentralPanel, ComboBox, DragValue, Panel, ProgressBar, RichText, Ui};
 use egui_plot::{GridMark, HLine, Line, Plot, PlotPoints, uniform_grid_spacer};
-use slm_protocol::{Response, Weighting};
+use slm_api::protocol::{Range, Response, Weighting};
 
-use crate::app::{State, clock, placeholder, point_label, time_steps};
-use crate::stats::Stats;
-use crate::{Level, Request, style};
+use slm_api::{Level, Request, Settings, Stats, range_text};
+
+use crate::app::{Save, State, clock, placeholder, point_label, time_steps};
+use crate::style;
 
 /// Readings further apart than this are not connected by a line.
 const GAP_SECONDS: f64 = 3.0;
@@ -48,8 +49,10 @@ pub(crate) fn show(ui: &mut Ui, state: &mut State) {
                 }
             });
             window.response.labelled_by(label);
-            if ui.button("Save as CSV").on_hover_text("Saves the last 24 hours at most").clicked() {
-                state.requests.push(Request::SaveLevels(state.levels.iter().copied().collect()));
+            let hint = "Saves all readings loaded here: the last hour, and everything since this \
+                        window was opened";
+            if ui.button("Save as CSV").on_hover_text(hint).clicked() {
+                state.save = Some(Save::Levels);
             }
         });
         chart(ui, state, first, since..=newest.time);
@@ -79,6 +82,9 @@ fn side(ui: &mut Ui, state: &mut State, newest: Level, first: usize) {
     };
 
     ui.label(if connected { "Current level" } else { "Last level before the connection was lost" });
+    if let Some(problem) = &state.problem {
+        ui.colored_label(style::alarm(ui), problem);
+    }
     ui.horizontal(|ui| {
         ui.label(RichText::new(format!("{:.1}", newest.db())).size(54.0).color(color));
         ui.label(RichText::new(&unit).size(17.0));
@@ -89,14 +95,14 @@ fn side(ui: &mut Ui, state: &mut State, newest: Level, first: usize) {
     ui.add(ProgressBar::new(share).fill(color).desired_height(8.0));
     ui.add_space(4.0);
 
-    if let Some(s) = Stats::of(state.levels.range(first..).rev()) {
-        value(ui, "Average (Leq)", &format!("{:.1} {unit}", s.leq)).on_hover_text(
+    if let Some(s) = Stats::of_newest(state.levels.range(first..).rev()) {
+        value(ui, "Average (Leq)", &format!("{:.1} {unit}", s.leq())).on_hover_text(
             "Energy average of the time on display. Louder moments count more, \
              as they do for hearing.",
         );
         ui.columns(2, |c| {
-            value(&mut c[0], "Minimum", &format!("{:.1}", s.min));
-            value(&mut c[1], "Maximum", &format!("{:.1}", s.max));
+            value(&mut c[0], "Minimum", &format!("{:.1}", s.min()));
+            value(&mut c[1], "Maximum", &format!("{:.1}", s.max()));
         });
     }
     ui.add_space(4.0);
@@ -112,7 +118,7 @@ fn side(ui: &mut Ui, state: &mut State, newest: Level, first: usize) {
                 };
                 let button = ui.selectable_label(active, w.as_str()).on_hover_text(hint);
                 if button.clicked() && !active {
-                    state.requests.push(Request::SetWeighting(w));
+                    change(state, Settings { weighting: Some(w), ..Default::default() });
                 }
             }
         });
@@ -121,16 +127,44 @@ fn side(ui: &mut Ui, state: &mut State, newest: Level, first: usize) {
             for (r, text) in [(Response::Fast, "Fast"), (Response::Slow, "Slow")] {
                 let active = newest.flags.response == r;
                 if ui.selectable_label(active, text).clicked() && !active {
-                    state.requests.push(Request::SetResponse(r));
+                    change(state, Settings { response: Some(r), ..Default::default() });
                 }
             }
         });
+        ui.horizontal(|ui| {
+            let label = ui.label("Range").id;
+            let current = newest.flags.range;
+            let list = ComboBox::from_id_salt("range")
+                .selected_text(format!("{} dB", range_text(current)))
+                .show_ui(ui, |ui| {
+                    for range in (0..=4).filter_map(Range::new) {
+                        let text = format!("{} dB", range_text(range));
+                        if ui.selectable_label(range == current, text).clicked() && range != current
+                        {
+                            change(state, Settings { range: Some(range), ..Default::default() });
+                        }
+                    }
+                });
+            list.response.labelled_by(label);
+        });
+        let mut hold = newest.flags.max_hold;
+        if ui.checkbox(&mut hold, "Hold maximum").clicked() {
+            change(state, Settings { max_hold: Some(hold), ..Default::default() });
+        }
     });
+    if newest.flags.max_hold {
+        let text = "The meter only shows the highest level. These values are left out of averages.";
+        ui.colored_label(style::alarm(ui), text);
+    }
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         ui.checkbox(&mut state.live.alarm, "Mark levels from");
         ui.add(DragValue::new(&mut state.live.alarm_db).range(30.0..=130.0).suffix(" dB"));
     });
+}
+
+fn change(state: &mut State, settings: Settings) {
+    state.requests.push(Request::Configure(settings));
 }
 
 fn value(ui: &mut Ui, name: &str, text: &str) -> egui::Response {
@@ -192,7 +226,7 @@ fn split_at_gaps(levels: impl Iterator<Item = Level>) -> Vec<Vec<[f64; 2]>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use slm_protocol::Flags;
+    use slm_api::protocol::Flags;
 
     #[test]
     fn lines_stop_at_gaps_and_weighting_changes() {

@@ -1,9 +1,11 @@
 use eframe::egui::{CentralPanel, Panel, ScrollArea, Spinner, Ui};
 use egui_plot::{GridMark, Line, Plot, PlotPoints, uniform_grid_spacer};
-use slm_protocol::{DateTime, Session};
+use slm_api::protocol::{DateTime, Session};
 
-use crate::app::{State, placeholder, point_label, time_steps};
-use crate::{Request, style};
+use slm_api::Request;
+
+use crate::app::{Save, State, placeholder, point_label, time_steps};
+use crate::style;
 
 pub(crate) fn show(ui: &mut Ui, state: &mut State) {
     Panel::left("list").exact_size(240.0).resizable(false).show(ui, |ui| {
@@ -27,7 +29,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut State) {
         }
         let Some(list) = state.recordings.as_ref().filter(|l| !l.is_empty()) else { return };
         if ui.button("Save all as CSV").clicked() {
-            state.requests.push(Request::SaveRecordings(list.clone()));
+            state.save = Some(Save::Recordings);
         }
         ui.separator();
         ScrollArea::vertical().show(ui, |ui| {

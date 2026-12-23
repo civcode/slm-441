@@ -1,6 +1,6 @@
 # Architecture
 
-`slm` turns the SLM-441 into a sensor that people, loggers and AI agents can use at the same time. Step 1 of the [plan](#plan) is done and works on a real meter; the rest is a design.
+`slm` turns the SLM-441 into a sensor that people, loggers and AI agents can use at the same time. Steps 1 to 3 of the [plan](#plan) exist. Step 1 works on a real meter, steps 2 and 3 were tested with the simulated meter.
 
 ## Core rules
 
@@ -14,41 +14,39 @@
 |---|---|---|---|
 | `slm-protocol` | Encode, decode, parse recordings | USB, threads, clocks | done |
 | `slm-device` | USB access, retries, simulated meter | Storage, network | done |
-| `slm` | The program: CLI, later service, MCP, window | Business logic | CLI done |
-| `slm-core` | Scheduling, averages, storage, events | HTTP, GUI | planned |
-| `slm-api` | Shared message types and client | Anything that cannot run in a browser | planned |
-| `slm-ui` | `egui` interface for desktop and browser | Direct USB, file or database access | desktop done |
+| `slm-api` | Messages between service and interface, averages | Anything that cannot run in a browser | done |
+| `slm-core` | Continuous measurement, storage, events | HTTP, GUI | done |
+| `slm-ui` | `egui` interface for desktop and browser | USB or database access | done |
+| `slm` | The program: commands, HTTP service, window, later MCP | Measuring or storing by itself | MCP planned |
 
 On Windows there will be two programs, `slm.exe` and `slm-gui.exe`, because a program is either a console or a windowed application there.
 
-The interface talks to a `Backend`. Until the service exists, `crates/slm/src/gui.rs` connects it directly to the meter, so the window cannot run at the same time as `slm watch`. Later the same interface uses the service, in the window and in the browser.
+The interface always is a client of the service, over the WebSocket `/v1/stream`. The window starts a service inside itself if none is running, so other programs can use the meter while it is open.
 
 ## Service
 
-- A device thread owns the USB connection and works through a queue. Downloading recordings pauses live readings, and the pause is stored as a gap.
-- Being unplugged is a normal state, not an error.
+- One thread owns the USB connection and works through a queue (`slm-core/src/hub.rs`). Everyone else sends requests and gets events. A lock file stops a second program from using the same meter.
+- It reads as often as the meter has new values: every 0.5 s in `fast`, every second in `slow`.
+- Downloading recordings pauses live readings.
+- Being unplugged is a normal state, not an error. The settings are restored after a reconnect, except MAX hold.
 - The meter has no serial number, so two meters can only be told apart by their USB port.
-- Each reading goes to the database, the averages and all connected clients.
 
 ## Data (SQLite)
 
-| Table | Content |
-|---|---|
-| `samples` | UTC time, level in tenths of a dB, flags, device |
-| `minutes` | Count, minimum, maximum and energy sum per weighting |
-| `events` | Connected, disconnected, settings changed, gap |
-| `imports` | Recordings downloaded from the meter |
+The tables are described in `slm-core/src/store.rs`.
 
-- **Never average decibels directly.** Use `Leq = 10 * log10(mean(10^(L/10)))`. Energy sums can be added, so longer averages stay exact.
-- **Store the weighting with every value.** It can change at any time.
-- **Store gaps as gaps**, never as 0 dB.
-- **Skip known recordings.** The meter always sends its whole memory.
+- **Never average decibels directly.** Use `Leq = 10 * log10(mean(10^(L/10)))`. The table `minutes` stores sums of energy, which can be added, so longer averages stay exact.
+- **Weighting is stored with every value.** It can change at any time.
+- **Gaps stay gaps**, never 0 dB. Events explain them.
+- **MAX hold is not a measurement.** Such readings are stored but not averaged.
+- **Known recordings are skipped.** The meter always sends its whole memory.
+- **Single readings are kept for 90 days**, minutes forever.
 
 ## Interfaces
 
-- **HTTP:** `/v1/status`, `/v1/level`, `/v1/samples`, `/v1/stats`, `/v1/settings`, `/v1/imports`, `/v1/stream` for live data and `/metrics` for Prometheus
+- **HTTP:** see [API.md](API.md)
 - **MCP:** `get_level`, `get_statistics`, `get_history`, `list_events`. Answers include unit, weighting and age. Changing settings needs `--allow-control`.
-- **Security:** local access only by default, a token for remote access, and checks of the `Host` and `Origin` headers against requests from websites.
+- **Security:** local access only by default, a token for access from other computers, and checks of the `Host` and `Origin` headers against requests from websites.
 
 ## Plan
 

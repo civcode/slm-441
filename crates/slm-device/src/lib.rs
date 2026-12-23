@@ -7,6 +7,7 @@
 
 mod error;
 mod hid;
+mod lock;
 mod meter;
 mod sim;
 mod trace;
@@ -28,6 +29,10 @@ pub trait Transport {
     fn write(&mut self, report: &Report) -> io::Result<()>;
     /// Waits for a report. Returns `None` if none arrives in time.
     fn read(&mut self, timeout: Duration) -> io::Result<Option<Report>>;
+    /// Restarts the connection after a request without a reply.
+    fn restart(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 impl<T: Transport + ?Sized> Transport for Box<T> {
@@ -37,5 +42,9 @@ impl<T: Transport + ?Sized> Transport for Box<T> {
 
     fn read(&mut self, timeout: Duration) -> io::Result<Option<Report>> {
         (**self).read(timeout)
+    }
+
+    fn restart(&mut self) -> io::Result<()> {
+        (**self).restart()
     }
 }

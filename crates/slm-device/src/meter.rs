@@ -36,7 +36,8 @@ impl SettingsChange {
         *self == Self::default()
     }
 
-    fn apply_to(self, flags: Flags) -> Flags {
+    /// The settings after the change.
+    pub fn apply_to(self, flags: Flags) -> Flags {
         Flags {
             low_battery: false,
             weighting: self.weighting.unwrap_or(flags.weighting),
@@ -135,12 +136,20 @@ impl<T: Transport> Meter<T> {
         accept: impl Fn(Report) -> Option<R>,
     ) -> Result<R, Error> {
         let mut failure = None;
+        let mut restart = false;
         for command in commands.iter().cycle().take(attempts as usize) {
+            // Right after switch-on, a real meter ignores the first request and
+            // then blocks further writes until the connection is opened again.
+            // Not during a download, whose position must not be lost.
+            if std::mem::take(&mut restart) {
+                self.transport.restart()?;
+            }
             match self.transport.write(&command.encode()) {
                 Ok(()) => failure = None,
                 // a meter that has just been switched on may not accept requests yet
                 Err(e) if e.kind() == io::ErrorKind::TimedOut => {
                     failure = Some(e);
+                    restart = true;
                     continue;
                 }
                 Err(e) => return Err(e.into()),
@@ -160,6 +169,7 @@ impl<T: Transport> Meter<T> {
                     }
                 }
             }
+            restart = !matches!(command, Command::HistoryNext(_));
         }
         Err(failure.map_or(Error::NoReply(what), Error::Io))
     }
@@ -226,7 +236,46 @@ mod tests {
         assert!(matches!(m.configure(change), Err(Error::SettingsNotApplied { .. })));
     }
 
-    /// Seen on a real meter just after it was switched on.
+    /// Seen on a real meter just after it was switched on: the first request is
+    /// lost, then writes time out until the connection is opened again.
+    struct SwitchedOn {
+        meter: SimTransport,
+        writes: u32,
+        restarted: bool,
+    }
+
+    impl Transport for SwitchedOn {
+        fn write(&mut self, report: &Report) -> io::Result<()> {
+            self.writes += 1;
+            match (self.restarted, self.writes) {
+                (true, _) => self.meter.write(report),
+                (false, 1) => Ok(()),
+                (false, _) => Err(io::ErrorKind::TimedOut.into()),
+            }
+        }
+
+        fn read(&mut self, timeout: Duration) -> io::Result<Option<Report>> {
+            self.meter.read(timeout)
+        }
+
+        fn restart(&mut self) -> io::Result<()> {
+            self.restarted = true;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_meter_that_was_just_switched_on_answers_the_second_request() {
+        let start = SwitchedOn { meter: SimTransport::new(7), writes: 0, restarted: false };
+        let mut m = Meter::with_timing(
+            start,
+            Timing { reply_timeout: Duration::from_millis(3), attempts: 2 },
+        );
+        m.measure().unwrap();
+        assert_eq!(m.transport.writes, 2);
+    }
+
+    /// Accepts writes only after some time.
     struct SlowStart {
         meter: SimTransport,
         timeouts: u32,

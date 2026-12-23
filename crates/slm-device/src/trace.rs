@@ -37,4 +37,8 @@ impl<T: Transport, F: FnMut(Direction, &Report)> Transport for TraceTransport<T,
         }
         Ok(reply)
     }
+
+    fn restart(&mut self) -> io::Result<()> {
+        self.inner.restart()
+    }
 }

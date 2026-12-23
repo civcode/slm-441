@@ -6,8 +6,9 @@ use std::rc::Rc;
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use slm_ui::protocol::{Flags, HistoryParser, Response, Weighting};
-use slm_ui::{App, Backend, Event, Level, Request};
+use slm_ui::api::protocol::{Flags, HistoryParser, Response, Weighting};
+use slm_ui::api::{Event, Level, Request, Settings};
+use slm_ui::{App, Backend};
 
 #[derive(Clone, Default)]
 struct Script {
@@ -74,7 +75,10 @@ fn shows_levels_and_changes_settings() {
     h.step();
     assert_eq!(
         *script.requests.borrow(),
-        [Request::SetWeighting(Weighting::C), Request::SetResponse(Response::Slow)]
+        [
+            Request::Configure(Settings { weighting: Some(Weighting::C), ..Default::default() }),
+            Request::Configure(Settings { response: Some(Response::Slow), ..Default::default() }),
+        ]
     );
 }
 
@@ -83,8 +87,9 @@ fn keeps_the_last_level_after_the_connection_is_lost() {
     let script = Script::default();
     script.connect();
     let mut h = harness(&script);
-    script.send(Event::Disconnected { problem: None });
+    script.send(Event::Disconnected { problem: Some("The service is gone".into()) });
     h.step();
+    h.get_by_label("The service is gone");
     h.get_by_label("No meter");
     h.get_by_label("Last level before the connection was lost");
     h.get_by_label("51.4");
@@ -108,15 +113,23 @@ fn loads_and_saves_recordings() {
     parser.feed(&[0xFD, 0x40, 0x28, 0x53, 0x08, 0x30, 0x11, 0x23]).unwrap();
     parser.feed(&[0x01, 0x45, 0x63, 0x2E, 0x3F, 0xC6, 0x04, 0xFF]).unwrap();
     let sessions = parser.into_sessions();
-    script.send(Event::Imported(sessions.clone()));
+    script.send(Event::Imported(sessions));
     h.step();
     h.get_by_label("2023-11-30 08:53:28");
-    h.get_by_label("Save all as CSV").click();
+    h.get_by_label("Save all as CSV");
+}
+
+#[test]
+fn max_hold_is_explained_and_left_out_of_the_average() {
+    let script = Script::default();
+    script.connect();
+    let held = Level { time: 1_766_500_005.0, tenths_db: 990, flags: Flags::from_byte(0x60) };
+    script.send(Event::Level(held));
+    let mut h = harness(&script);
     h.step();
-    assert_eq!(script.requests.borrow().last(), Some(&Request::SaveRecordings(sessions)));
-    script.send(Event::Saved("recordings.csv".into()));
-    h.run_steps(2);
-    h.get_by_label("Saved to recordings.csv");
+    h.get_by_label("99.0");
+    h.get_by_label("74.0 dB(A)");
+    h.get_by_label_contains("only shows the highest level");
 }
 
 #[test]

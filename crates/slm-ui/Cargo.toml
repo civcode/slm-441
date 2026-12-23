@@ -7,16 +7,23 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-slm-protocol.workspace = true
+slm-api.workspace = true
 egui_plot = "0.39"
+ewebsock = "0.8"
+serde_json = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+dirs = "6"
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
 jiff = "0.2"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "glow"] }
 jiff = { version = "0.2", features = ["js"] }
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Blob", "Document", "Element", "HtmlAnchorElement", "HtmlCanvasElement", "Location", "Url", "Window"] }
 
 [dev-dependencies]
 egui_kittest = "0.38"

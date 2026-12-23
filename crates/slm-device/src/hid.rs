@@ -6,6 +6,7 @@ use std::time::Duration;
 use hidapi::{HidApi, HidDevice, HidError};
 use slm_protocol::{PRODUCT_ID, REPORT_LEN, Report, VENDOR_ID};
 
+use crate::lock::DeviceLock;
 use crate::{Error, Transport};
 
 /// A connected device with the USB ID of the meter.
@@ -55,6 +56,8 @@ pub struct HidTransport {
     path: CString,
     /// `None` only if reopening failed.
     device: Option<HidDevice>,
+    /// Released when this object is dropped.
+    _lock: DeviceLock,
 }
 
 impl HidTransport {
@@ -68,22 +71,17 @@ impl HidTransport {
         }
         .ok_or(Error::NotFound)?;
         let c_path = CString::new(info.path.as_str()).map_err(|_| Error::NotFound)?;
+        let lock = DeviceLock::acquire(&info.path).ok_or(Error::Busy)?;
         let device = api
             .open_path(&c_path)
             .map_err(|e| Error::Open { path: info.path, message: e.to_string() })?;
-        Ok(Self { path: c_path, device: Some(device) })
+        Ok(Self { path: c_path, device: Some(device), _lock: lock })
     }
 }
 
 impl HidTransport {
     fn device(&self) -> io::Result<&HidDevice> {
         self.device.as_ref().ok_or_else(|| io::ErrorKind::NotConnected.into())
-    }
-
-    fn reopen(&mut self) {
-        // close first: the point is to restart the connection
-        self.device = None;
-        self.device = api().ok().and_then(|api| api.open_path(&self.path).ok());
     }
 }
 
@@ -92,16 +90,19 @@ impl Transport for HidTransport {
         // HIDAPI expects a leading report ID, 0 meaning "none"
         let mut buf = [0; REPORT_LEN + 1];
         buf[1..].copy_from_slice(report);
-        let result = self.device()?.write(&buf).map(drop).map_err(|e| match e {
+        self.device()?.write(&buf).map(drop).map_err(|e| match e {
             // keep the error kind, so that a timeout can be retried
             HidError::IoError { error } => error,
             e => io::Error::other(e),
-        });
-        // after switch-on, further writes on the same handle keep timing out
-        if result.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::TimedOut) {
-            self.reopen();
-        }
-        result
+        })
+    }
+
+    fn restart(&mut self) -> io::Result<()> {
+        // close first: the point is to restart the connection
+        self.device = None;
+        let api = HidApi::new().map_err(io::Error::other)?;
+        self.device = Some(api.open_path(&self.path).map_err(io::Error::other)?);
+        Ok(())
     }
 
     fn read(&mut self, timeout: Duration) -> io::Result<Option<Report>> {
