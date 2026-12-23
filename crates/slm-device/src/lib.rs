@@ -9,6 +9,7 @@ mod error;
 mod hid;
 mod meter;
 mod sim;
+mod trace;
 
 use std::io;
 use std::time::Duration;
@@ -18,6 +19,7 @@ pub use hid::{DeviceInfo, HidTransport, list_devices};
 pub use meter::{Meter, SettingsChange, Timing};
 pub use sim::{SimFaults, SimTransport};
 pub use slm_protocol as protocol;
+pub use trace::{Direction, TraceTransport};
 
 use slm_protocol::Report;
 

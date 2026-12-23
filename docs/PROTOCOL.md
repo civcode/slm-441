@@ -4,8 +4,8 @@
 |---|---|
 | Device | SLM-441 handheld digital sound level meter, probably a rebranded Benetech GT1355A. Enumerates as `64bd:74e3 NATIONS N32g45xCustm HID` |
 | Vendor software | SoundLab 2.0, installer `SoundLabSetup20250402_03.exe` |
-| Document version | 1.2, 2026-12-23 ([changes](#appendix-d-changes)) |
-| Basis | Decompiled vendor software, test runs of its protocol library, the user manual, and public notes on the older GM1356 meter, which has the same VID:PID. The decompiled protocol library was recompiled to a bit-identical file, so its logic is known exactly. **Nothing here was tested on a physical meter.** |
+| Document version | 1.3, 2026-12-23 ([changes](#appendix-d-changes)) |
+| Basis | Decompiled vendor software, test runs of its protocol library, the user manual, and public notes on the older GM1356 meter, which has the same VID:PID. The decompiled protocol library was recompiled to a bit-identical file, so its logic is known exactly. **Live readings (`B3`), changing weighting and response (`56`) and downloading a recording (`B5`, `C4`) were confirmed on a real SLM-441 under Linux on 2026-12-23.** |
 
 ## Contents
 
@@ -82,9 +82,9 @@ The VID:PID pair is shared with the GM1356, the BAFX3608 and possibly other mode
 
 | Property | Value | Origin |
 |---|---|---|
-| Input report (meter to host) | 8 bytes | [I], [P] |
-| Output report (host to meter) | 8 bytes | [I], [P] |
-| Report IDs | none | [I] |
+| Input report (meter to host) | 8 bytes | confirmed on an SLM-441 |
+| Output report (host to meter) | 8 bytes | confirmed on an SLM-441 |
+| Report IDs | none | confirmed on an SLM-441 |
 | Feature reports | not used by the vendor app | [V] |
 
 Why 8 bytes: the vendor app sends its repeated polls from a 9-byte buffer (1 report-ID byte + 8 data bytes) through a library that copies as many bytes as the device's output report needs. A longer report would make that copy fail and stop polling. The app also treats 9 received bytes as a complete message. Independent GM1356 implementations use 8 bytes as well.
@@ -95,7 +95,19 @@ Commands other than the repeated polls are built as 65-byte buffers in the vendo
 
 ### 3.3 Endpoints
 
-The vendor app does not reveal endpoint addresses because Windows hides them. Two independent GM1356 projects use interrupt IN endpoint 1 and interrupt OUT endpoint 2, one of them on interface 0 **[P]**. This newer hardware may differ, so **read the endpoint addresses from the descriptors** if you use libusb. A HID API such as HIDAPI, hidraw or WebHID handles this for you.
+Descriptors of a real SLM-441:
+
+| Property | Value |
+|---|---|
+| Speed | full speed (12 Mbit/s), USB 1.10 |
+| Interface | 0, HID, one configuration |
+| Interrupt IN | `0x81`, 8 bytes, polling interval 10 ms |
+| Interrupt OUT | `0x02`, 8 bytes, polling interval 10 ms |
+| Report descriptor | 52 bytes, two usages |
+| Power | bus powered, 100 mA |
+| Serial number | none, so two meters can only be told apart by their USB port |
+
+Two independent GM1356 projects report the same endpoints **[P]**. Other models may still differ, so read the addresses from the descriptors if you use libusb. A HID API such as HIDAPI, hidraw or WebHID handles this for you. HIDAPI may list the meter twice with the same path, once per usage.
 
 ### 3.4 Report-ID byte in each API
 
@@ -307,7 +319,7 @@ The first byte at each record boundary gives the record type:
 
 A sample pair for a level up to 130 dB starts with a byte no higher than `A2`, so it cannot be confused with `FD` or `FF`.
 
-If the memory is empty, the first block starts with `FF`.
+If the memory is empty, the first block starts with `FF`. A real SLM-441 also answers like this while a recording is still running; the data is available after the recording has been stopped.
 
 ### 8.3 Session header (9 bytes)
 
@@ -388,7 +400,7 @@ C4 00 00 00 00 00 00 00  ->  01 45 63 2E 3F C6 04 FF
 
 ### 8.7 Download size
 
-A full memory of 43,000 samples is about 64,500 bytes, or roughly 8,064 `C4` round trips. The total is not announced in advance, so show received bytes or samples and not a percentage. Run the download outside the UI thread.
+A full memory of 43,000 samples is about 64,500 bytes, or roughly 8,064 `C4` round trips. With a polling interval of 10 ms per direction, expect up to about 20 ms per round trip and so up to about 3 minutes **[I]**. The total is not announced in advance, so show received bytes or samples and not a percentage. Run the download outside the UI thread.
 
 ## 9. Timing, retries and error handling
 
@@ -422,7 +434,7 @@ Useful checks, strongest first:
 
 1. Download twice and compare.
 2. Compare the number of samples with the record shown on the meter.
-3. Be suspicious of odd raw values. With 0.1 dB steps every raw value should be even **[I]**.
+3. Be suspicious of odd raw values. With 0.1 dB steps every raw value should be even **[I]**; this was true for all 66 samples of a recording from a real SLM-441.
 
 ## 10. What the protocol cannot do
 
@@ -441,14 +453,14 @@ The low and high alarm values in SoundLab are used only by the PC application an
 
 | # | Question | How to check |
 |---|---|---|
-| 1 | Exact report descriptor, endpoints and polling interval | `sudo lsusb -v -d 64bd:74e3`. For the raw descriptor: `cat /sys/class/hidraw/hidrawN/device/report_descriptor \| xxd` |
+| 1 | Content of the report descriptor | `cat /sys/class/hidraw/hidrawN/device/report_descriptor \| xxd` |
 | 2 | Bytes 3–7 of the `B3` reply (also unexplained on the GM1356) | Run `live` from the reference code, which prints raw bytes, and watch them while changing the clock, level and settings |
 | 3 | Bytes 1–7 of the `C4` and `EF` acknowledgements | Print them. `EF` might include a size |
 | 4 | Whether range codes 1–4 and MAX hold work on this model | Write each one, read the flags back and watch the display |
 | 5 | Filling of an odd-numbered last sample | Record 11 samples and look at the last 3-byte record |
 | 6 | Fastest useful poll rate | Poll at 125 ms in FAST and count repeated values |
 | 7 | Whether settings written over USB survive a power cycle | Write, switch off and on, read |
-| 8 | Behaviour during an active recording | Poll with `B3` while the meter is recording |
+| 8 | Whether `B3` works during an active recording (a download does not, see section 8.2) | Poll with `B3` while the meter is recording |
 
 | 9 | Whether `B3` with unchanged padding is always answered | Restart the program several times and check that the first `B3` gets a reply |
 
@@ -765,6 +777,8 @@ From the user manual, useful for validation and user interface limits.
 | [classilla GM1356 gist](https://gist.github.com/classilla/4b8780e853e4d93eba8fa5ef789d9c47) | Cross-check: 8-byte transfers, big-endian 0.1 dB, endpoints, macOS remark (GM1356) |
 
 ## Appendix D: changes
+
+**1.3** Live readings, changing weighting and response, downloading a recording, report length, missing report IDs and endpoints confirmed on a real SLM-441. Added its descriptors and its behaviour during a recording.
 
 **1.2** Added the product name SLM-441, the BAFX3608 and another reading of range code 1.
 

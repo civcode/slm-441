@@ -1,9 +1,8 @@
 name: CI
 
+# manual only, see .ai/PROJECT.md
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read

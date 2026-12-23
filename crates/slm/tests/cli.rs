@@ -34,6 +34,14 @@ fn config_reports_the_new_settings() {
 }
 
 #[test]
+fn trace_shows_raw_messages_on_standard_error() {
+    let o = slm(&["read", "--sim", "--trace"]);
+    let log = String::from_utf8(o.stderr.clone()).unwrap();
+    assert!(log.contains("-> B3 00 00 00 00 00 00 00") && log.contains("<- 0"), "{log}");
+    assert_eq!(stdout(&o).lines().count(), 1);
+}
+
+#[test]
 fn dump_does_not_touch_existing_files() {
     let dir = std::env::temp_dir().join(format!("slm-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

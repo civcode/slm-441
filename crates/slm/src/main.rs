@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use slm_device::protocol::{Range, Response, Weighting};
 use slm_device::{
-    Error, HidTransport, Meter, SettingsChange, SimTransport, Transport, list_devices,
+    Direction, Error, HidTransport, Meter, SettingsChange, SimTransport, TraceTransport, Transport,
+    list_devices,
 };
 
 use leq::RollingLeq;
@@ -29,6 +30,9 @@ struct Cli {
     /// Path of the meter to use, as shown by `slm list` [default: first one found]
     #[arg(long, global = true, value_name = "PATH", conflicts_with = "sim")]
     device: Option<String>,
+    /// Show the raw messages on standard error, for troubleshooting
+    #[arg(long, global = true)]
+    trace: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -185,6 +189,16 @@ fn open(cli: &Cli) -> std::result::Result<AnyMeter, Error> {
     } else {
         Box::new(HidTransport::open(cli.device.as_deref())?)
     };
+    let transport = if cli.trace {
+        let start = Instant::now();
+        Box::new(TraceTransport::new(transport, move |direction, report| {
+            let arrow = if direction == Direction::ToMeter { "->" } else { "<-" };
+            let bytes = report.map(|b| format!("{b:02X}")).join(" ");
+            eprintln!("{:9.3} {arrow} {bytes}", start.elapsed().as_secs_f64());
+        }))
+    } else {
+        transport
+    };
     Ok(Meter::new(transport))
 }
 
@@ -326,7 +340,12 @@ fn dump(cli: &Cli, args: &DumpArgs) -> Result {
     }
     out.flush()?;
     let samples: usize = sessions.iter().map(|s| s.samples.len()).sum();
-    eprintln!("{} recordings, {samples} samples", sessions.len());
+    match sessions.len() {
+        // seen on a real meter: the memory looks empty until the recording ends
+        0 => eprintln!("no recordings. If one is still running on the meter, stop it first"),
+        1 => eprintln!("1 recording, {samples} samples"),
+        n => eprintln!("{n} recordings, {samples} samples"),
+    }
     Ok(())
 }
 

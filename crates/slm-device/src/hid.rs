@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::ffi::CString;
 use std::io;
 use std::time::Duration;
@@ -23,7 +24,8 @@ fn api() -> Result<HidApi, Error> {
 
 fn infos(api: &HidApi) -> Vec<DeviceInfo> {
     let text = |s: Option<&str>| s.filter(|s| !s.is_empty()).map(str::to_owned);
-    api.device_list()
+    let entries = api
+        .device_list()
         .filter(|d| d.vendor_id() == VENDOR_ID && d.product_id() == PRODUCT_ID)
         .map(|d| DeviceInfo {
             path: d.path().to_string_lossy().into_owned(),
@@ -31,7 +33,16 @@ fn infos(api: &HidApi) -> Vec<DeviceInfo> {
             product: text(d.product_string()),
             serial: text(d.serial_number()),
         })
-        .collect()
+        .collect();
+    unique(entries)
+}
+
+/// HIDAPI returns one entry per usage in the report descriptor, and the
+/// SLM-441 has two of them on the same path.
+fn unique(mut entries: Vec<DeviceInfo>) -> Vec<DeviceInfo> {
+    let mut seen = HashSet::new();
+    entries.retain(|d| seen.insert(d.path.clone()));
+    entries
 }
 
 /// Lists all connected meters.
@@ -83,5 +94,22 @@ impl Transport for HidTransport {
                 )
             }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_meter_is_listed_once() {
+        let info = |path: &str| DeviceInfo {
+            path: path.into(),
+            manufacturer: None,
+            product: None,
+            serial: None,
+        };
+        let found = unique(vec![info("/dev/hidraw3"), info("/dev/hidraw3"), info("/dev/hidraw5")]);
+        assert_eq!(found, [info("/dev/hidraw3"), info("/dev/hidraw5")]);
     }
 }

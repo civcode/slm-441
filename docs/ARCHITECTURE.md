@@ -1,6 +1,6 @@
 # Architecture
 
-`slm` turns the SLM-441 into a sensor that people, loggers and AI agents can use at the same time. Step 1 of the [plan](#plan) exists; the rest is a design.
+`slm` turns the SLM-441 into a sensor that people, loggers and AI agents can use at the same time. Step 1 of the [plan](#plan) is done and works on a real meter; the rest is a design.
 
 ## Core rules
 
@@ -25,6 +25,7 @@ On Windows there will be two programs, `slm.exe` and `slm-gui.exe`, because a pr
 
 - A device thread owns the USB connection and works through a queue. Downloading recordings pauses live readings, and the pause is stored as a gap.
 - Being unplugged is a normal state, not an error.
+- The meter has no serial number, so two meters can only be told apart by their USB port.
 - Each reading goes to the database, the averages and all connected clients.
 
 ## Data (SQLite)

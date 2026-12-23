@@ -2,13 +2,13 @@
 
 `slm` reads, logs and configures the **SLM-441** USB sound level meter on Linux, Windows and macOS, without the vendor's Windows software.
 
-> **Status: early.** The program works with a built-in simulated meter. It has not been tested with a real one yet, see [First test with a real meter](#first-test-with-a-real-meter).
+> **Status: early.** All commands work with a real SLM-441 on Linux. Windows and macOS have only been tested with a simulated meter, see [Checks with a real meter](#checks-with-a-real-meter).
 
 ## Supported meters
 
 | Meter | Status |
 |---|---|
-| SLM-441 | Target device, not tested yet |
+| SLM-441 | Works on Linux |
 | Benetech GT1355A | Probably the same hardware, not tested |
 | GM1356, BAFX3608 | Same USB ID; live readings may work, not tested |
 
@@ -21,7 +21,7 @@ There are no ready-made downloads yet. With a current stable [Rust](https://rust
 ```sh
 git clone https://github.com/civcode/slm-441
 cd slm-441
-cargo install --path crates/slm
+cargo install --locked --path crates/slm
 ```
 
 **Linux only:** allow access to the meter without root, then reconnect it.
@@ -57,9 +57,14 @@ slm dump -o recordings.csv                 # download recordings from the meter
 - If the meter is disconnected, `slm watch` writes messages to standard error and nothing to standard output, then reconnects by itself. Add `--wait` to start before the meter is connected.
 - When reading once per second, set the meter to `slow`. In `fast`, short peaks between two readings are missed.
 
+### Recordings from the meter
+
+- Stop a running recording before `slm dump`, otherwise the memory looks empty.
+- The times come from the clock of the meter, which can only be set in its own menu (SET, date&time). Check it before recording.
+
 Only one program should use the meter at a time.
 
-## First test with a real meter
+## Checks with a real meter
 
 1. `slm list` shows the meter.
 2. `slm read` shows about the same level as the display.
@@ -67,7 +72,7 @@ Only one program should use the meter at a time.
 4. `slm watch -n 60`, and unplug the meter for a few seconds: readings continue afterwards.
 5. Make a short recording on the meter, run `slm dump`, and compare it with "read data" on the display.
 
-Please open an issue with the results, the output of `lsusb -v -d 64bd:74e3` (Linux) and the name printed on the meter.
+If something goes wrong, `--trace` shows the raw messages. Please open an issue with the results, the output of `lsusb -v -d 64bd:74e3` (Linux) and the name printed on the meter.
 
 ## Limits of the meter
 
@@ -86,6 +91,8 @@ This is not a certified measuring instrument. The accuracy is that of the meter.
 cargo test
 cargo clippy --all-targets -- -D warnings
 ```
+
+`cargo run --release -p slm-device --example probe -- out/probe` measures how a connected meter behaves.
 
 ## Licence
 
