@@ -1,3 +1,5 @@
+#[cfg(feature = "gui")]
+mod gui;
 mod leq;
 mod output;
 
@@ -21,6 +23,8 @@ type AnyMeter = Meter<Box<dyn Transport>>;
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 /// Read, log and configure the SLM-441 USB sound level meter.
+///
+/// Without a command, `slm` opens the graphical interface.
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
@@ -34,11 +38,14 @@ struct Cli {
     #[arg(long, global = true)]
     trace: bool,
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
 enum Command {
+    /// Open the graphical interface
+    #[cfg(feature = "gui")]
+    Gui,
     /// List connected meters
     List,
     /// Print the current sound level once
@@ -164,7 +171,12 @@ fn is_broken_pipe(e: &(dyn std::error::Error + 'static)) -> bool {
 }
 
 fn run(cli: &Cli) -> Result {
-    match &cli.command {
+    let Some(command) = &cli.command else {
+        return gui(cli);
+    };
+    match command {
+        #[cfg(feature = "gui")]
+        Command::Gui => gui(cli),
         Command::List => list(cli),
         Command::Read { json } => {
             let reading = open(cli)?.measure()?;
@@ -182,14 +194,43 @@ fn run(cli: &Cli) -> Result {
     }
 }
 
+#[cfg(feature = "gui")]
+fn gui(cli: &Cli) -> Result {
+    let unset = |name| std::env::var_os(name).is_none_or(|v| v.is_empty());
+    if cfg!(target_os = "linux") && unset("DISPLAY") && unset("WAYLAND_DISPLAY") {
+        return Err(
+            "there is no display to open a window. For the commands, see `slm --help`".into()
+        );
+    }
+    let name = if cli.sim { "Simulated meter" } else { "SLM-441" };
+    let (sim, device, trace) = (cli.sim, cli.device.clone(), cli.trace);
+    let result = gui::run(name.into(), Box::new(move || open_meter(sim, device.as_deref(), trace)));
+    result.map_err(|e| {
+        format!("cannot open a window: {e}\nUse a command instead, see `slm --help`").into()
+    })
+}
+
+#[cfg(not(feature = "gui"))]
+fn gui(_: &Cli) -> Result {
+    Err("this version has no graphical interface, see `slm --help`".into())
+}
+
 fn open(cli: &Cli) -> std::result::Result<AnyMeter, Error> {
-    let transport: Box<dyn Transport> = if cli.sim {
+    open_meter(cli.sim, cli.device.as_deref(), cli.trace)
+}
+
+fn open_meter(
+    sim: bool,
+    device: Option<&str>,
+    trace: bool,
+) -> std::result::Result<AnyMeter, Error> {
+    let transport: Box<dyn Transport> = if sim {
         let seed = jiff::Timestamp::now().as_microsecond() as u64;
         Box::new(SimTransport::new(seed))
     } else {
-        Box::new(HidTransport::open(cli.device.as_deref())?)
+        Box::new(HidTransport::open(device)?)
     };
-    let transport = if cli.trace {
+    let transport: Box<dyn Transport> = if trace {
         let start = Instant::now();
         Box::new(TraceTransport::new(transport, move |direction, report| {
             let arrow = if direction == Direction::ToMeter { "->" } else { "<-" };

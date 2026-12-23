@@ -17,9 +17,11 @@
 | `slm` | The program: CLI, later service, MCP, window | Business logic | CLI done |
 | `slm-core` | Scheduling, averages, storage, events | HTTP, GUI | planned |
 | `slm-api` | Shared message types and client | Anything that cannot run in a browser | planned |
-| `slm-ui` | `egui` interface for desktop and browser | Direct USB or database access | planned |
+| `slm-ui` | `egui` interface for desktop and browser | Direct USB, file or database access | desktop done |
 
 On Windows there will be two programs, `slm.exe` and `slm-gui.exe`, because a program is either a console or a windowed application there.
+
+The interface talks to a `Backend`. Until the service exists, `crates/slm/src/gui.rs` connects it directly to the meter, so the window cannot run at the same time as `slm watch`. Later the same interface uses the service, in the window and in the browser.
 
 ## Service
 

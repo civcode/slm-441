@@ -6,7 +6,14 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+default = ["gui"]
+# The desktop window. Without it, the program stays small and has fewer dependencies.
+gui = ["dep:slm-ui", "dep:dirs"]
+
 [dependencies]
+slm-ui = { workspace = true, optional = true }
+dirs = { version = "6", optional = true }
 slm-device.workspace = true
 clap = { version = "4.6", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
