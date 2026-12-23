@@ -1,6 +1,6 @@
 # Report 0004
 
-- **Iteration:** 0004; **tier:** 2; **status:** part A complete, part B skipped
+- **Iteration:** 0004; **tier:** 2; **status:** complete
 - **Base:** `d6b564f208efc8f0fe5822baf2203bd2cee10832` on `main`
 - **pi:** 1.11.0
 
@@ -48,4 +48,8 @@ Below-80 values still arrived and were not clipped to 80; the initial values wer
 
 ## Human-assisted tests and defects
 
-Asked whether the Human User had time; no response was available. Part B was skipped, including interactive observations and both power-cycle tests. No program defects were found or fixed; the recent-file guard and service startup behavior above are noted for users of the interface. Hardware reconnection while measuring remains unverified on this meter.
+The Human User subsequently joined and pointed out: “you are 'in' pi, so i guess you can ask the mcp”. In pi 1.11.0, the connected installed MCP returned 39.5 dB(A); a five-second CPU benchmark measured across 11.1 s returned 39.4 dB(A) Leq and a file link. The link identified the absolute CSV path, and all four meter recordings were downloaded and listed. The user asked “can you determine the absolute path of the recording”; the path was available in the tool's resource description and result. No other user observations were provided.
+
+During a background measurement the user switched the meter off and back on. The 95.3 s result reported 16.6 missing seconds; the CSV shows a 17.111 s gap between adjacent readings, followed by 18 readings. During a separate 20 s foreground measurement the user switched it off; the call returned an interrupted/disconnected error and no value after 8.1 s. After power-on, `get_level` returned 39.0 dB(A). Final settings were A, fast, 30–130, MAX off, battery normal.
+
+No program defects were found or fixed; the recent-file guard and service startup behavior above are noted for users of the interface.
