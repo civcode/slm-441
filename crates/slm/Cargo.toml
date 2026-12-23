@@ -3,6 +3,7 @@ name = "slm"
 description = "Read, log and share sound levels from the SLM-441 USB sound level meter"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 build = "build.rs"

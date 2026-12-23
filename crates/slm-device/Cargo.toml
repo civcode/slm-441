@@ -3,6 +3,7 @@ name = "slm-device"
 description = "USB access to the SLM-441 sound level meter, with a simulated meter for testing"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 

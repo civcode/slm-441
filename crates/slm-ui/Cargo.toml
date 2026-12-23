@@ -3,6 +3,7 @@ name = "slm-ui"
 description = "Graphical interface for the SLM-441 sound level meter, for desktop and browser"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 

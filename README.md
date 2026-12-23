@@ -16,7 +16,7 @@ All of them use the USB ID `64bd:74e3`. `lsusb` may show `NATIONS N32g45xCustm H
 
 ## Install
 
-There are no ready-made downloads yet. With a current stable [Rust](https://rustup.rs) toolchain:
+There are no ready-made downloads yet. You need Rust 1.95 or newer. The version from Linux distributions is often older (`cargo --version`); an error such as "`resolver` setting `3` is not valid" means the same. Then install the current one with [rustup](https://rustup.rs).
 
 ```sh
 git clone https://github.com/civcode/slm-441
@@ -86,11 +86,18 @@ Turn off "auto off" in the menu of the meter. Otherwise it switches itself off, 
 {
   "mcpServers": {
     "slm": {
-      "command": "slm",
+      "command": "/home/YOU/.cargo/bin/slm",
       "args": ["mcp", "--allow-control", "--recordings", "/path/to/recordings"]
     }
   }
 }
+```
+
+Use the full path of the program: many agents do not search in `~/.cargo/bin`, and then report "failed to spawn" or `ENOENT`. For pi, this command does the same:
+
+```sh
+pi mcp add slm -- ~/.cargo/bin/slm mcp --allow-control --recordings ~/slm-recordings
+pi mcp list
 ```
 
 | Tool | What it does |

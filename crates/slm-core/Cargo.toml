@@ -3,6 +3,7 @@ name = "slm-core"
 description = "Continuous measurement and storage for the SLM-441 sound level meter"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
