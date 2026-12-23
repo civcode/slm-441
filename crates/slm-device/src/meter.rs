@@ -1,3 +1,4 @@
+use std::io;
 use std::time::{Duration, Instant};
 
 use slm_protocol::{
@@ -133,8 +134,17 @@ impl<T: Transport> Meter<T> {
         what: &'static str,
         accept: impl Fn(Report) -> Option<R>,
     ) -> Result<R, Error> {
+        let mut failure = None;
         for command in commands.iter().cycle().take(attempts as usize) {
-            self.transport.write(&command.encode())?;
+            match self.transport.write(&command.encode()) {
+                Ok(()) => failure = None,
+                // a meter that has just been switched on may not accept requests yet
+                Err(e) if e.kind() == io::ErrorKind::TimedOut => {
+                    failure = Some(e);
+                    continue;
+                }
+                Err(e) => return Err(e.into()),
+            }
             let deadline = Instant::now() + self.timing.reply_timeout;
             loop {
                 let left = deadline.saturating_duration_since(Instant::now());
@@ -151,7 +161,7 @@ impl<T: Transport> Meter<T> {
                 }
             }
         }
-        Err(Error::NoReply(what))
+        Err(failure.map_or(Error::NoReply(what), Error::Io))
     }
 }
 
@@ -214,6 +224,36 @@ mod tests {
         let mut m = meter(SimFaults { fixed_range: true, ..Default::default() }, 4);
         let change = SettingsChange { range: Range::new(2), ..Default::default() };
         assert!(matches!(m.configure(change), Err(Error::SettingsNotApplied { .. })));
+    }
+
+    /// Seen on a real meter just after it was switched on.
+    struct SlowStart {
+        meter: SimTransport,
+        timeouts: u32,
+    }
+
+    impl Transport for SlowStart {
+        fn write(&mut self, report: &Report) -> io::Result<()> {
+            if self.timeouts > 0 {
+                self.timeouts -= 1;
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            self.meter.write(report)
+        }
+
+        fn read(&mut self, timeout: Duration) -> io::Result<Option<Report>> {
+            self.meter.read(timeout)
+        }
+    }
+
+    #[test]
+    fn write_timeouts_are_retried() {
+        let timing = Timing { reply_timeout: Duration::from_millis(3), attempts: 3 };
+        let start = |timeouts| {
+            Meter::with_timing(SlowStart { meter: SimTransport::new(6), timeouts }, timing)
+        };
+        start(2).measure().unwrap();
+        assert!(matches!(start(3).measure(), Err(Error::Io(_))));
     }
 
     #[test]

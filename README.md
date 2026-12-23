@@ -31,6 +31,8 @@ sudo cp packaging/linux/60-slm-441.rules /etc/udev/rules.d/
 sudo udevadm control --reload
 ```
 
+The rule gives access to the user logged in at the local screen only. For use over SSH or on a machine without a desktop, add `GROUP="plugdev"` to the rule and make sure your user is in that group.
+
 ## Use
 
 Switch the meter on and connect it over USB. Add `--sim` to any command to try it without a meter.

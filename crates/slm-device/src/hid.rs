@@ -3,7 +3,7 @@ use std::ffi::CString;
 use std::io;
 use std::time::Duration;
 
-use hidapi::{HidApi, HidDevice};
+use hidapi::{HidApi, HidDevice, HidError};
 use slm_protocol::{PRODUCT_ID, REPORT_LEN, Report, VENDOR_ID};
 
 use crate::{Error, Transport};
@@ -52,7 +52,9 @@ pub fn list_devices() -> Result<Vec<DeviceInfo>, Error> {
 
 /// A real meter connected over USB.
 pub struct HidTransport {
-    device: HidDevice,
+    path: CString,
+    /// `None` only if reopening failed.
+    device: Option<HidDevice>,
 }
 
 impl HidTransport {
@@ -69,7 +71,19 @@ impl HidTransport {
         let device = api
             .open_path(&c_path)
             .map_err(|e| Error::Open { path: info.path, message: e.to_string() })?;
-        Ok(Self { device })
+        Ok(Self { path: c_path, device: Some(device) })
+    }
+}
+
+impl HidTransport {
+    fn device(&self) -> io::Result<&HidDevice> {
+        self.device.as_ref().ok_or_else(|| io::ErrorKind::NotConnected.into())
+    }
+
+    fn reopen(&mut self) {
+        // close first: the point is to restart the connection
+        self.device = None;
+        self.device = api().ok().and_then(|api| api.open_path(&self.path).ok());
     }
 }
 
@@ -78,14 +92,23 @@ impl Transport for HidTransport {
         // HIDAPI expects a leading report ID, 0 meaning "none"
         let mut buf = [0; REPORT_LEN + 1];
         buf[1..].copy_from_slice(report);
-        self.device.write(&buf).map(drop).map_err(io::Error::other)
+        let result = self.device()?.write(&buf).map(drop).map_err(|e| match e {
+            // keep the error kind, so that a timeout can be retried
+            HidError::IoError { error } => error,
+            e => io::Error::other(e),
+        });
+        // after switch-on, further writes on the same handle keep timing out
+        if result.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::TimedOut) {
+            self.reopen();
+        }
+        result
     }
 
     fn read(&mut self, timeout: Duration) -> io::Result<Option<Report>> {
         let ms = timeout.as_millis().clamp(1, 60_000) as i32;
         // larger than a report, so that an unexpected length is noticed
         let mut buf = [0; 64];
-        match self.device.read_timeout(&mut buf, ms).map_err(io::Error::other)? {
+        match self.device()?.read_timeout(&mut buf, ms).map_err(io::Error::other)? {
             0 => Ok(None),
             n => buf[..n].try_into().map(Some).map_err(|_| {
                 io::Error::new(
