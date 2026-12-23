@@ -1,0 +1,14 @@
+[package]
+name = "slm"
+description = "Command line tool for the SLM-441 USB sound level meter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+slm-device.workspace = true
+clap = { version = "4.6", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+jiff = "0.2"

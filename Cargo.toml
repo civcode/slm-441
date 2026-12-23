@@ -1,0 +1,19 @@
+[workspace]
+resolver = "3"
+members = ["crates/slm-protocol", "crates/slm-device", "crates/slm"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/civcode/slm-441"
+
+[workspace.dependencies]
+slm-protocol = { path = "crates/slm-protocol", version = "0.1.0" }
+slm-device = { path = "crates/slm-device", version = "0.1.0" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+strip = true

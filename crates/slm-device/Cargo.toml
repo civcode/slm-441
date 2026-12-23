@@ -1,0 +1,15 @@
+[package]
+name = "slm-device"
+description = "USB access to the SLM-441 sound level meter, with a simulated meter for testing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+slm-protocol.workspace = true
+# On Linux: talks to /dev/hidraw directly, without needing any C library.
+hidapi = { version = "2.6", default-features = false, features = ["linux-native-basic-udev"] }
+
+[lints]
+workspace = true

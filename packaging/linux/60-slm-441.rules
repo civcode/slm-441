@@ -1,0 +1,2 @@
+# Lets logged-in users access the SLM-441 sound level meter without root.
+KERNEL=="hidraw*", ATTRS{idVendor}=="64bd", ATTRS{idProduct}=="74e3", MODE="0660", TAG+="uaccess"
