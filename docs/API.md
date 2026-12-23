@@ -1,6 +1,6 @@
 # HTTP interface
 
-`slm serve` offers this interface at `http://localhost:4410`. The window (`slm`) does the same while it is open. All times are UTC, all levels are in dB. Never combine values with weighting A and C.
+`slm serve` offers this interface at `http://localhost:5000`. The window (`slm`) does the same while it is open. All times are UTC, all levels are in dB. Never combine values with weighting A and C.
 
 | Request | Answer |
 |---|---|
@@ -18,7 +18,7 @@ Errors have a matching HTTP status and look like `{"error":"no sound level meter
 ## Current reading
 
 ```sh
-curl http://localhost:4410/v1/level
+curl http://localhost:5000/v1/level
 ```
 
 ```json
@@ -40,7 +40,7 @@ curl http://localhost:4410/v1/level
 | `/v1/events` | last 24 hours | |
 
 ```sh
-curl "http://localhost:4410/v1/stats?from=2026-12-22T21:00:00Z&to=2026-12-23T05:00:00Z&step_minutes=60"
+curl "http://localhost:5000/v1/stats?from=2026-12-22T21:00:00Z&to=2026-12-23T05:00:00Z&step_minutes=60"
 ```
 
 ```json
@@ -52,7 +52,7 @@ Statistics work in whole minutes and leave out readings taken with MAX hold. Sin
 ## Settings
 
 ```sh
-curl -X PUT http://localhost:4410/v1/settings -d '{"weighting":"A","response":"slow"}'
+curl -X PUT http://localhost:5000/v1/settings -d '{"weighting":"A","response":"slow"}'
 ```
 
 Possible fields: `weighting` (`A`, `C`), `response` (`fast`, `slow`), `range` (`30-130`, `30-80`, `50-100`, `60-110`, `80-130`) and `max_hold` (`true`, `false`). The answer is the next reading.
@@ -64,7 +64,7 @@ scrape_configs:
   - job_name: sound
     scrape_interval: 15s
     static_configs:
-      - targets: ["localhost:4410"]
+      - targets: ["localhost:5000"]
 ```
 
 | Metric | Meaning |
@@ -82,9 +82,9 @@ All values except `slm_up` are missing while no meter is connected.
 The safest way is an SSH tunnel. It needs no further setup and is encrypted:
 
 ```sh
-ssh -L 4410:localhost:4410 USER@COMPUTER
+ssh -L 5000:localhost:5000 USER@COMPUTER
 ```
 
-Then open `http://localhost:4410` on your own computer.
+Then open `http://localhost:5000` on your own computer.
 
-Without SSH, start `slm serve --listen 0.0.0.0:4410`. Every request to `/v1` and `/metrics` then needs the token that `slm` prints at the start, as `?token=...` or as the header `Authorization: Bearer ...`. The connection is not encrypted, so use this only in a network you trust.
+Without SSH, start `slm serve --listen 0.0.0.0:5000`. Every request to `/v1` and `/metrics` then needs the token that `slm` prints at the start, as `?token=...` or as the header `Authorization: Bearer ...`. The connection is not encrypted, so use this only in a network you trust.

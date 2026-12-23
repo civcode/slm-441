@@ -68,7 +68,7 @@ enum Command {
 
 #[derive(Args)]
 struct ServeArgs {
-    /// Address to listen on. Use 0.0.0.0:4410 for access from other computers
+    /// Address to listen on. Use 0.0.0.0:5000 for access from other computers
     #[arg(long, value_name = "ADDRESS", default_value_t = Client::address())]
     listen: SocketAddr,
     /// Seconds between readings [default: as often as the meter has new values]

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use slm_protocol::{Flags, Range, Response, Session, Weighting};
 
 /// Port of the service on the local computer.
-pub const DEFAULT_PORT: u16 = 4410;
+pub const DEFAULT_PORT: u16 = 5000;
 
 /// One reading with the time it was taken.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

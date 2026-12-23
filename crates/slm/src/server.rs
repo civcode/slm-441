@@ -383,10 +383,10 @@ mod tests {
 
     #[test]
     fn only_names_of_this_computer_are_local() {
-        for name in ["localhost:4410", "127.0.0.1:9000", "[::1]:4410", "localhost"] {
+        for name in ["localhost:5000", "127.0.0.1:9000", "[::1]:5000", "localhost"] {
             assert!(is_local_name(name), "{name}");
         }
-        for name in ["", "example.com", "localhost.example.com:4410", "192.168.0.5:4410", "[::1"] {
+        for name in ["", "example.com", "localhost.example.com:5000", "192.168.0.5:5000", "[::1"] {
             assert!(!is_local_name(name), "{name}");
         }
         assert!(same("abc", "abc") && !same("abc", "abd") && !same("abc", "ab"));

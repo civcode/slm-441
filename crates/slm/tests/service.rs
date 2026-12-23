@@ -116,7 +116,7 @@ fn websites_and_strangers_are_refused() {
 fn other_computers_need_the_token() {
     let folder = std::env::temp_dir().join(format!("slm-token-{}", std::process::id()));
     let s = Service::start(&["--listen", "0.0.0.0:0", "--data", folder.to_str().unwrap()]);
-    let host = "Host: 192.168.0.5:4410\r\n";
+    let host = "Host: 192.168.0.5:5000\r\n";
     assert_eq!(s.send("GET", "/v1/level", host, "").0, 401);
     assert_eq!(s.send("GET", "/v1/level?token=wrong", host, "").0, 401);
     assert_eq!(s.send("GET", &format!("/v1/level{}", s.query), host, "").0, 200);

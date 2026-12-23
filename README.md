@@ -2,7 +2,7 @@
 
 `slm` reads, logs and configures the **SLM-441** USB sound level meter on Linux, Windows and macOS, without the vendor's Windows software.
 
-> **Status: early.** All commands except the new `slm serve` and the window were tested with a real SLM-441 on Linux. Windows and macOS have only been tested with a simulated meter, see [Checks with a real meter](#checks-with-a-real-meter).
+> **Status: early.** All commands, including `slm serve` with its web interface but not the window, were tested with a real SLM-441 on Linux. Windows and macOS have only been tested with a simulated meter, see [Checks with a real meter](#checks-with-a-real-meter).
 
 ## Supported meters
 
@@ -68,9 +68,9 @@ slm dump -o recordings.csv                 # download recordings from the meter
 
 ### Permanent measurement
 
-`slm serve` measures all the time, stores every reading and shows it at <http://localhost:4410>. All other commands and the window then use this service, so they work at the same time. It keeps the settings of the meter, which the meter itself forgets when it is switched off.
+`slm serve` measures all the time, stores every reading and shows it at <http://localhost:5000>. All other commands and the window then use this service, so they work at the same time. It keeps the settings of the meter, which the meter itself forgets when it is switched off.
 
-- **From another computer:** `ssh -L 4410:localhost:4410 USER@COMPUTER`, then open <http://localhost:4410>
+- **From another computer:** `ssh -L 5000:localhost:5000 USER@COMPUTER`, then open <http://localhost:5000>
 - **For loggers:** `GET /v1/level` or `/metrics` for Prometheus, see [HTTP interface](docs/API.md)
 - **In the background on Linux:** see `packaging/linux/slm.service`
 - **Data:** in `slm.db` (SQLite) in the data folder of the user, on Linux `~/.local/share/slm`. Expect 1 to 3 MB per day.

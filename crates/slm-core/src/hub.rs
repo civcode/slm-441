@@ -235,17 +235,21 @@ impl Worker {
     fn lost(&mut self, error: &Error) {
         self.meter = None;
         let problem = (!matches!(error, Error::NotFound)).then(|| error.to_string());
-        let news = {
+        let (was_connected, news) = {
             let mut status = lock(&self.shared.status);
-            let news = status.connected || status.problem != problem;
+            let was_connected = status.connected;
+            let news = was_connected || status.problem != problem;
             status.connected = false;
             status.problem.clone_from(&problem);
             status.last_minute = None;
-            news
+            (was_connected, news)
         };
         self.minute.clear();
         if news {
-            self.event("disconnected", problem.as_deref().unwrap_or("no meter found"));
+            // one log entry per interruption, although the reason may change
+            if was_connected || problem.is_some() {
+                self.event("disconnected", problem.as_deref().unwrap_or("no meter found"));
+            }
             self.tell(&Event::Disconnected { problem });
         }
     }
@@ -452,6 +456,8 @@ mod tests {
         wait(&rx, |e| matches!(e, Event::Disconnected { .. }));
         assert!(!hub.status().connected);
         assert!(hub.configure(slow).is_err());
+        // long enough to notice that the meter is gone, not only that reading failed
+        thread::sleep(Duration::from_millis(1500));
         plugged.store(true, Ordering::Relaxed);
         // the first reading after the reconnect is already slow
         let level = wait(&rx, |e| matches!(e, Event::Level(_)));
@@ -459,6 +465,6 @@ mod tests {
         let kinds: Vec<_> =
             hub.store().events(0.0, now() + 1.0).unwrap().into_iter().map(|e| e.kind).collect();
         assert_eq!(kinds.iter().filter(|k| *k == "connected").count(), 2);
-        assert!(kinds.contains(&"disconnected".to_owned()));
+        assert_eq!(kinds.iter().filter(|k| *k == "disconnected").count(), 1);
     }
 }
