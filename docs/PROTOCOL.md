@@ -218,7 +218,7 @@ The same layout is used in live readings, the settings command and recording hea
 
 Notes on this model:
 
-- A real SLM-441 accepts all five range codes and reports them back, although its manual lists only 30–130 dB(A) and 35–130 dB(C). The display of the meter does not change with the range. Whether the measurement does was not checked, so keep 30–130 dB.
+- A real SLM-441 accepts all five range codes and reports them back, although its manual lists only 30–130 dB(A) and 35–130 dB(C). The display does not change with the range. In one quiet A/fast test, selecting 80–130 still returned 35.0–47.6 dB, comparable to readings before and after at 30–130; it did not clip at 80. The sound varied and the readings were not simultaneous, so this does not establish exact equality or cover the other range codes. Keep 30–130 dB.
 - Sources disagree on code 1: the vendor code and one GM1356 project say 30–80 dB, another GM1356 document says 30–60 dB, and one GM1356 manual lists 40–90 dB instead **[P]**. It may depend on the model.
 - MAX hold works on a real SLM-441, although its checkbox is hidden in the vendor app. After switching it on, the level fell once within 0.5 s and only rose afterwards. While it is on, the reply contains the held maximum and not the current level, so do not use it for averages.
 - After changing either one, read the flags back and show what the meter reports.
@@ -469,7 +469,7 @@ The low and high alarm values in SoundLab are used only by the PC application an
 
 | # | Question | How to check |
 |---|---|---|
-| 1 | Whether range codes 1–4 change the measurement. The display stays the same | Compare levels near the limits of a range |
+| 1 | Whether range codes change accuracy or readings in other conditions. Code 4 still returns values below 80 dB, comparable to code 0; the display stays the same | Compare controlled, stable levels across all codes and near their limits |
 | 2 | Filling of an odd-numbered last sample. All recordings seen so far had an even count | Record an odd number of samples and look at the last 3-byte record |
 | 3 | Bytes 1–7 of the `C4` and `EF` acknowledgements, for example `C4 F6 40 FF FF FF FF FF` and `EF 7E 40 00 00 00 00 00`. They look like leftovers | Compare many of them |
 
