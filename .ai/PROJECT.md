@@ -23,6 +23,7 @@
 - Branch: `main`
 - Working directory: the existing clone on the workstation, `~/workspace/slm-441`. No further clones or worktrees.
 - Hardware in use: one SLM-441 over USB, Linux drivers `usbhid`, `hid-generic` and `hidraw`
+- Runs on the meter need access to `/dev/hidraw*`. If a sandbox hides it, ask the Human User to allow the device or turn the sandbox off for the run.
 
 ## Storage
 
