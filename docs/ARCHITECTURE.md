@@ -1,6 +1,6 @@
 # Architecture
 
-`slm` turns the SLM-441 into a sensor that people, loggers and AI agents can use at the same time. Steps 1 to 4 of the [plan](#plan) exist. The commands, the service and the web interface work on a real meter. The window and the MCP server were only tested with the simulated one.
+`slm` turns the SLM-441 into a sensor that people, loggers and AI agents can use at the same time. Steps 1 to 4 of the [plan](#plan) exist. The commands, the service, the web interface and the MCP server work on a real meter. The window was only tested with the simulated one.
 
 ## Core rules
 

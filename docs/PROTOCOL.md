@@ -4,7 +4,7 @@
 |---|---|
 | Device | SLM-441 handheld digital sound level meter, probably a rebranded Benetech GT1355A. Enumerates as `64bd:74e3 NATIONS N32g45xCustm HID` |
 | Vendor software | SoundLab 2.0, installer `SoundLabSetup20250402_03.exe` |
-| Document version | 1.5, 2026-12-23 ([changes](#appendix-d-changes)) |
+| Document version | 1.6, 2026-12-23 ([changes](#appendix-d-changes)) |
 | Basis | Decompiled vendor software, test runs of its protocol library, the user manual, and public notes on the older GM1356 meter, which has the same VID:PID. The decompiled protocol library was recompiled to a bit-identical file, so its logic is known exactly. **All four commands were confirmed on a real SLM-441 under Linux on 2026-12-23.** |
 
 ## Contents
@@ -786,6 +786,8 @@ From the user manual, useful for validation and user interface limits.
 | [classilla GM1356 gist](https://gist.github.com/classilla/4b8780e853e4d93eba8fa5ef789d9c47) | Cross-check: 8-byte transfers, big-endian 0.1 dB, endpoints, macOS remark (GM1356) |
 
 ## Appendix D: changes
+
+**1.6** Range code 4 (80–130 dB) still returns levels below 80 dB.
 
 **1.5** The range does not change the display. Time to the first reading after connecting.
 

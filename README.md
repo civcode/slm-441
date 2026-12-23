@@ -2,7 +2,7 @@
 
 `slm` reads, logs and configures the **SLM-441** USB sound level meter on Linux, Windows and macOS, without the vendor's Windows software. It has a window, a web interface, commands for scripts and loggers, and an [MCP server for AI agents](#ai-agents).
 
-> **Status: early.** The commands and `slm serve` with its web interface were tested with a real SLM-441 on Linux, the window and `slm mcp` only with a simulated one. Windows and macOS have only been tested with a simulated meter, see [Checks with a real meter](#checks-with-a-real-meter).
+> **Status: early.** The commands, `slm serve` with its web interface and `slm mcp` were tested with a real SLM-441 on Linux, the window only with a simulated one. Windows and macOS have only been tested with a simulated meter, see [Checks with a real meter](#checks-with-a-real-meter).
 
 ## Supported meters
 

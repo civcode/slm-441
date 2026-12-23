@@ -1,9 +1,10 @@
 # Status
 
-- **Turn:** Handoff 0004 complete. See `.ai/reports/report-0004.md`.
-- **Milestone:** Step 4 of `docs/ARCHITECTURE.md`, the MCP server, is implemented and tested with the simulated meter, including measurements in the background and links to files. The follow-ups of report 0002 are done. The Human User has connected it to the pi coding agent.
-- **Last known-good on hardware:** MCP and service at `d6b564f`, including human-assisted power-cycle tests with the installed pi MCP; commands, `serve` and web interface at `b848570`. The window has not been tried with the real meter.
+- **Turn:** Chat AI, no open handoff
+- **Milestone:** Step 4 of `docs/ARCHITECTURE.md`, the MCP server, is done and confirmed with the real meter and the pi coding agent (report 0004).
+- **Last known-good on hardware:** `d6b564f` (commands, `serve`, web interface, MCP server). The window has not been tried with the real meter.
+- **Known, not fixed:** in the first moments after `slm serve` starts, requests answer "no sound level meter connected", because it is still connecting.
 - **Open decisions for the Human User:**
   - Which logging system should receive the sound level? `/metrics`, `/v1/level` and `slm watch --json` exist; anything else has to be added.
   - Confirm `.ai/PROJECT.md`, above all the first rule, the working directory and the 15 minute budget.
-- **Next:** Step 5: packages and background start.
+- **Next:** the logging system, or step 5: packages and background start.

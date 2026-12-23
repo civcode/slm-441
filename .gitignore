@@ -1,3 +1,5 @@
 /target
 /out/
 /crates/slm/web/slm-web*
+# measurements and recordings, for example from `slm mcp --recordings recordings`
+/recordings/
